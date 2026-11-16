@@ -43,6 +43,33 @@ function dentroDoHorario(c: any) {
   return (agora >= ini && dias.includes(dow)) || (agora < fim && dias.includes((dow + 6) % 7));
 }
 
+// Pôr do sol em São Paulo (minutos do dia, horário de Brasília), pela fórmula da NOAA
+const LAT = -23.55, LON = -46.63;
+function porDoSol(data: string) {
+  const d = new Date(`${data}T12:00:00Z`);
+  const n = Math.floor((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 0)) / 86400000);
+  const g = 2 * Math.PI / 365 * (n - 1);
+  const eq = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const dec = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const rad = Math.PI / 180, lat = LAT * rad;
+  const ha = Math.acos(Math.cos(90.833 * rad) / (Math.cos(lat) * Math.cos(dec)) - Math.tan(lat) * Math.tan(dec)) / rad;
+  return Math.round(720 - 4 * (LON - ha) - eq) - 180; // UTC → UTC-3
+}
+/** Do pôr do sol de sexta ao pôr do sol de sábado (com 10 min de folga): nada automático sai. */
+function emPausaSabado() {
+  const ag = agoraSP();
+  const [h, m] = ag.hora.split(":").map(Number);
+  const agora = h * 60 + m;
+  if (ag.dow === 5) return agora >= porDoSol(ag.data) - 10;
+  if (ag.dow === 6) return agora < porDoSol(ag.data) + 10;
+  return false;
+}
+async function pausaAtiva(admin: SupabaseClient) {
+  if (!emPausaSabado()) return false;
+  const { data } = await admin.from("agente_config").select("pausa_sabado").eq("id", 1).maybeSingle();
+  return data?.pausa_sabado !== false;
+}
+
 function somarDias(data: string, n: number) {
   const d = new Date(`${data}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
@@ -877,6 +904,8 @@ Deno.serve(async (req) => {
     if (!seg?.valor || seg.valor.length !== tokLemb.length || seg.valor !== tokLemb) return new Response("Forbidden", { status: 403 });
     const corpoL = await req.json().catch(() => ({}));
     try {
+      // Sábado: lembretes ficam para depois do pôr do sol; avisos e resumo não saem (ficam no painel)
+      if (await pausaAtiva(adminL)) return new Response(JSON.stringify({ pausa_sabado: true }), { status: 200 });
       if (corpoL.acao === "aviso_mudanca") { await avisarMudanca(adminL, corpoL); return new Response("ok", { status: 200 }); }
       const lemb = await processarLembretes(adminL, "auto");
       const resumos = await enviarResumosDaNoite(adminL);

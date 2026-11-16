@@ -950,6 +950,7 @@ async function renderDecisoes() {
         <input id="dcHoras" type="number" min="1" max="72" value="${c.horas_equipe}">
         <label for="dcDizer" style="margin-top:10px">Dicas do que dizer (jeito de falar)</label>
         <textarea id="dcDizer" rows="3" maxlength="2000" placeholder="Ex.: chamar o cliente de &quot;mano&quot; só se ele falar assim primeiro; lembrar que temos estacionamento na rua de trás; elogiar a escolha do corte.">${esc(c.dizer || "")}</textarea>
+        <label class="sw" style="margin-top:10px"><input type="checkbox" id="dcSabado" ${c.pausa_sabado !== false ? "checked" : ""}> Guardar o sábado: do pôr do sol de sexta ao pôr do sol de sábado não sai lembrete nem aviso automático (os lembretes de domingo saem no sábado à noite)</label>
         <label for="dcNaoDizer" style="margin-top:10px">O que o agente nunca deve dizer</label>
         <textarea id="dcNaoDizer" rows="3" maxlength="2000" placeholder="Ex.: não falar de concorrentes; não prometer horário de chegada exato; não comentar sobre preço de produtos.">${esc(c.nao_dizer || "")}</textarea>
         <label for="dcInst" style="margin-top:10px">Instruções gerais (opcional)</label>
@@ -975,7 +976,7 @@ async function renderDecisoes() {
     const dias = [...box.querySelectorAll("[data-dia]")].filter(x => x.checked).map(x => +x.dataset.dia);
     if ($("#dcLim").checked && !dias.length) return toast("Escolha pelo menos um dia para o agente atender.");
     const numeros_teste = $("#dcTeste").value.split("\n").map(x => x.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "")).filter(x => x.length >= 10 && x.length <= 11).slice(0, 10);
-    const { error } = await sb.from("agente_config").update({ dizer: $("#dcDizer").value.trim(), nao_dizer: $("#dcNaoDizer").value.trim(), nome_agente: $("#dcNome").value.trim(), apresentacao: $("#dcApres").value.trim(), numeros_teste, horario_limitado: $("#dcLim").checked, hora_inicio: $("#dcIni").value || "08:00", hora_fim: $("#dcFim").value || "22:00", dias, mensagem_fora: $("#dcFora").value.trim(), ativo: $("#dcAtivo").checked, assuntos_equipe: assuntos, horas_equipe: Math.min(72, Math.max(1, +$("#dcHoras").value || 12)), instrucoes: $("#dcInst").value.trim(), atualizado: new Date().toISOString() }).eq("id", 1);
+    const { error } = await sb.from("agente_config").update({ pausa_sabado: $("#dcSabado").checked, dizer: $("#dcDizer").value.trim(), nao_dizer: $("#dcNaoDizer").value.trim(), nome_agente: $("#dcNome").value.trim(), apresentacao: $("#dcApres").value.trim(), numeros_teste, horario_limitado: $("#dcLim").checked, hora_inicio: $("#dcIni").value || "08:00", hora_fim: $("#dcFim").value || "22:00", dias, mensagem_fora: $("#dcFora").value.trim(), ativo: $("#dcAtivo").checked, assuntos_equipe: assuntos, horas_equipe: Math.min(72, Math.max(1, +$("#dcHoras").value || 12)), instrucoes: $("#dcInst").value.trim(), atualizado: new Date().toISOString() }).eq("id", 1);
     if (error) return fail(error); toast("Decisões salvas.");
   };
   $("#dcLim").onchange = () => $("#dcHorBox").classList.toggle("hidden", !$("#dcLim").checked);
