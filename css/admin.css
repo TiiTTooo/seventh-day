@@ -59,7 +59,7 @@ body.adm{background:#E7E6E3;min-height:100vh}
 .sw{display:flex;align-items:center;gap:6px;font-size:13px}
 .sw input{width:auto;flex:none}
 /* texto longo do lado do botão quebra linha em vez de alargar a tela no celular */
-.sw{white-space:normal;overflow-wrap:anywhere}
+.sw{white-space:normal;overflow-wrap:break-word}
 @media(max-width:900px){.svchead{display:none}.svcrow{grid-template-columns:1fr 1fr}.svcrow .nm{grid-column:1/-1}.svcrow .acts{grid-column:1/-1;justify-content:flex-end}}
 /* equipe */
 .eqgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
