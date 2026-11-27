@@ -56,8 +56,10 @@ body.adm{background:#E7E6E3;min-height:100vh}
 .svcrow .acts{display:flex;gap:6px;align-items:center}
 .svchead{display:grid;grid-template-columns:2.2fr 1.2fr .7fr .7fr 1.4fr auto;gap:8px;padding:0 12px;font-size:13px;color:#5b6a6d;font-weight:600}
 .svcrow.dirty{box-shadow:0 0 0 2px #E5C877}
-.sw{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
-.sw input{width:auto}
+.sw{display:flex;align-items:center;gap:6px;font-size:13px}
+.sw input{width:auto;flex:none}
+/* texto longo do lado do botão quebra linha em vez de alargar a tela no celular */
+.sw{white-space:normal;overflow-wrap:anywhere}
 @media(max-width:900px){.svchead{display:none}.svcrow{grid-template-columns:1fr 1fr}.svcrow .nm{grid-column:1/-1}.svcrow .acts{grid-column:1/-1;justify-content:flex-end}}
 /* equipe */
 .eqgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}

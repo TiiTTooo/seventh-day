@@ -47,7 +47,11 @@ button{font:inherit;cursor:pointer}
 .marquee{background:var(--ink);overflow:hidden;border-top:3px solid var(--brass);padding:10px 0}
 .marquee .track{display:flex;gap:10px;width:max-content}
 .m .marquee .track{animation:slideX 60s linear infinite}
-.marquee:hover .track{animation-play-state:paused}
+/* pausa no mouse só onde existe mouse: no celular o toque deixava a faixa parada */
+@media (hover:hover){.marquee:hover .track{animation-play-state:paused}}
+/* sem animação ("Reduzir movimento" ligado): a faixa vira rolagem com o dedo */
+html:not(.m) .marquee{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+html:not(.m) .marquee::-webkit-scrollbar{display:none}
 .marquee img{height:150px;width:150px;object-fit:cover;border-radius:4px;display:block}
 @keyframes slideX{to{transform:translateX(-50%)}}
 /* revelação ao rolar */
