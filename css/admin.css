@@ -264,7 +264,9 @@ body.adm{background:#E7E6E3;min-height:100vh}
 .chipchk:has(input:checked){background:#1A1516;color:#fff;border-color:#1A1516}
 .chipchk input{margin:0}
 .reg textarea,.reg input:not([type=checkbox]){width:100%}
-.sw input[type=checkbox],.reg .sw input[type=checkbox]{width:auto;flex:none;margin:0}
+/* caixinha de marcar sempre no tamanho normal (o site.css dá width:100% e padding a todo input) */
+.sw input[type=checkbox],.card .sw input[type=checkbox],.reg .sw input[type=checkbox]{width:18px;height:18px;padding:0;flex:none;margin:0}
+.reg .row{flex-wrap:wrap;row-gap:6px}
 
 .agb.eq{background:#e7eefc}
 .agquem{display:block;font-size:11px;font-weight:600;color:#3d5a99;margin-bottom:2px}

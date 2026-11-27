@@ -106,7 +106,10 @@ async function iniciar(session) {
   show("app");
   if (iniciado) return; iniciado = true;
   await carregarBase();
-  abrirAba("agenda");
+  // Ao recarregar, volta para a aba em que estava (se a pessoa tiver acesso a ela)
+  let salva = null; try { salva = sessionStorage.getItem("sd_aba"); } catch { /* sem armazenamento */ }
+  const btnSalva = salva && document.querySelector(`.atabs button[data-tab="${CSS.escape(salva)}"]`);
+  abrirAba(btnSalva && !btnSalva.classList.contains("hidden") ? salva : "agenda");
   ouvirNovos();
 }
 async function carregarBase() {
@@ -121,6 +124,7 @@ async function carregarBase() {
 /* ===================== abas ===================== */
 document.querySelectorAll(".atabs button").forEach(b => b.onclick = () => abrirAba(b.dataset.tab));
 function abrirAba(t) {
+  try { sessionStorage.setItem("sd_aba", t); } catch { /* sem armazenamento */ }
   document.querySelectorAll(".atabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll(".tab").forEach(s => s.classList.toggle("hidden", s.id !== "tab-" + t));
   ({ agenda: renderAgenda, clientes: renderClientes, faturamento: renderFaturamento, avaliacoes: renderAvaliacoes, agente: renderAgente, servicos: renderServicos, equipe: renderEquipe, imagens: renderImagens, config: renderConfig })[t]();
