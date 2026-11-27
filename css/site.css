@@ -316,7 +316,16 @@ input,select,textarea{width:100%;font:inherit;padding:12px 14px;border:1.5px sol
 .err-box{background:#fde8e8;border:1px solid #f0b4b4;color:#7a1f1f;padding:14px;border-radius:6px}
 .slots-loading{color:#5b6a6d;padding:16px 0}
 .equipe-mini{font-size:13px;opacity:.6;text-decoration:none}
-@media(max-width:760px){.equipe-mini{display:none}}
+.equipe-mini .eq-ico{display:none}
+/* no celular a "Equipe" vira um ícone pequeno ao lado do Entrar */
+@media(max-width:760px){
+  .nav{gap:10px}
+  .nav a.equipe-mini{display:inline-flex;align-items:center;justify-content:center;width:36px;height:34px;border:1px solid rgba(239,237,234,.35);border-radius:6px;opacity:.85;flex:none}
+  .equipe-mini .eq-ico{display:block}
+  .equipe-mini .eq-txt{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+}
+@media(max-width:400px){.brand .logo-svg{height:34px}.nav{gap:8px}.nav .btn-sm{padding:7px 10px;font-size:13px}}
+@media(max-width:340px){.brand .logo-svg{height:28px}.nav{gap:6px}.nav .btn-sm{padding:6px 8px}}
 .cta-conta{margin-top:22px;background:#fff;border:1px dashed #c9c6bf;border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:6px;align-items:center;font-size:15px}
 /* avaliações de clientes */
 .avals{background:var(--ink);color:var(--paper)}
