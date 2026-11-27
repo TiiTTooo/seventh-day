@@ -263,7 +263,8 @@ body.adm{background:#E7E6E3;min-height:100vh}
 .chipchk{display:inline-flex;align-items:center;gap:4px;border:1px solid #d9d8d3;border-radius:16px;padding:4px 10px;font-size:14px;cursor:pointer}
 .chipchk:has(input:checked){background:#1A1516;color:#fff;border-color:#1A1516}
 .chipchk input{margin:0}
-.reg textarea,.reg input{width:100%}
+.reg textarea,.reg input:not([type=checkbox]){width:100%}
+.sw input[type=checkbox],.reg .sw input[type=checkbox]{width:auto;flex:none;margin:0}
 
 .agb.eq{background:#e7eefc}
 .agquem{display:block;font-size:11px;font-weight:600;color:#3d5a99;margin-bottom:2px}
