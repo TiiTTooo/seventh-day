@@ -91,6 +91,9 @@ type Ctx = {
   profCod: Map<string, any>;   // "P1" -> profissional
   acoes: any[];
   horasEquipe: number;
+  primeiraMin: number;   // primeira visita: duração mínima do horário
+  criancaExtra: number;  // corte de criança: minutos a mais
+  fotos: string[];       // fotos de referência mandadas neste atendimento
 };
 
 const FERRAMENTAS = [
@@ -103,6 +106,8 @@ const FERRAMENTAS = [
         data: { type: "string", description: "Dia no formato AAAA-MM-DD" },
         servicos: { type: "array", items: { type: "string" }, description: "Códigos dos serviços, ex.: [\"S1\"]" },
         profissional: { type: "string", description: "Código do profissional (ex.: P1). Omita se o cliente não tem preferência." },
+        primeira_visita: { type: "boolean", description: "true se é a primeira vez da pessoa na barbearia (reserva mais tempo)" },
+        para_crianca: { type: "boolean", description: "true se o corte é para uma criança (reserva mais tempo)" },
       },
       required: ["data", "servicos"],
     },
@@ -117,7 +122,10 @@ const FERRAMENTAS = [
         hora: { type: "string", description: "HH:MM, exatamente como veio de horarios_livres" },
         servicos: { type: "array", items: { type: "string" } },
         profissional: { type: "string", description: "Código do profissional, ex.: P1" },
-        nome: { type: "string", description: "Nome do cliente para a agenda" },
+        nome: { type: "string", description: "Nome de quem vai ser atendido (se for para outra pessoa, o nome dela)" },
+        primeira_visita: { type: "boolean", description: "true se é a primeira vez da pessoa na barbearia" },
+        para_crianca: { type: "boolean", description: "true se o corte é para uma criança" },
+        observacao: { type: "string", description: "Anotação para o profissional: como quer o corte, tipo de cabelo, para quem é (ex.: filho do cliente, 8 anos). Curta." },
       },
       required: ["data", "hora", "servicos", "profissional", "nome"],
     },
@@ -160,11 +168,20 @@ async function executar(nome: string, entrada: any, ctx: Ctx): Promise<string> {
     if (!p) throw new Error("Código de profissional inválido. Use P1, P2…");
     return p.id;
   };
+  // Tempo a mais: primeira visita fica com pelo menos primeiraMin; criança soma criancaExtra
+  const extraMin = (cods: string[]) => {
+    const base = (cods || []).reduce((t, c) => t + Number(ctx.servCod.get(String(c).toUpperCase())?.duracao || 0), 0);
+    let d = base;
+    if (entrada.primeira_visita) d = Math.max(d, ctx.primeiraMin);
+    if (entrada.para_crianca) d += ctx.criancaExtra;
+    return { extra: Math.min(Math.max(d - base, 0), 90), total: d };
+  };
   try {
     if (nome === "horarios_livres") {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(entrada.data)) throw new Error("Data deve ser AAAA-MM-DD.");
-      const { data, error } = await admin.rpc("agente_horarios_livres", {
-        p_data: entrada.data, p_servicos: servIds(entrada.servicos), p_profissional: profId(entrada.profissional),
+      const ex = extraMin(entrada.servicos);
+      const { data, error } = await admin.rpc("agente_horarios_livres_v2", {
+        p_data: entrada.data, p_servicos: servIds(entrada.servicos), p_profissional: profId(entrada.profissional), p_extra: ex.extra,
       });
       if (error) throw new Error(error.message);
       if (!data?.length) return `Nenhum horário livre em ${entrada.data} para esses serviços.`;
@@ -175,20 +192,24 @@ async function executar(nome: string, entrada: any, ctx: Ctx): Promise<string> {
       const horas = [...porHora.keys()].sort();
       const per = { manha: horas.filter((x) => x < "12:00").length, tarde: horas.filter((x) => x >= "12:00" && x < "18:00").length, noite: horas.filter((x) => x >= "18:00").length };
       const resumo = [per.manha ? `Manhã (antes das 12h): ${per.manha}` : "", per.tarde ? `Tarde (12h às 18h): ${per.tarde}` : "", per.noite ? `Noite (depois das 18h): ${per.noite}` : ""].filter(Boolean).join(" | ");
-      return `Horários livres em ${entrada.data}: ${horas.length} no total. Períodos com horário livre: ${resumo}. (Período que não aparece aqui está lotado: não ofereça.)\n(horário – quem pode atender):\n` +
+      return `Horários livres em ${entrada.data} (reservando ${ex.total} min${ex.extra ? `, com ${ex.extra} min a mais` : ""}): ${horas.length} no total. Períodos com horário livre: ${resumo}. (Período que não aparece aqui está lotado: não ofereça.)\n(horário – quem pode atender):\n` +
         horas.map((hh) => `${hh} – ${porHora.get(hh)!.join(", ")}`).join("\n");
     }
     if (nome === "agendar") {
       const [h, m] = String(entrada.hora || "").split(":").map(Number);
       if (!Number.isFinite(h) || !Number.isFinite(m)) throw new Error("Hora deve ser HH:MM.");
-      const { data, error } = await admin.rpc("agendamento_interno", {
+      const ex = extraMin(entrada.servicos);
+      const marcas = [entrada.primeira_visita ? "Primeira visita" : "", entrada.para_crianca ? "Criança" : ""].filter(Boolean).join(" · ");
+      const obs = [marcas, String(entrada.observacao || "").trim()].filter(Boolean).join(" — ").slice(0, 500);
+      const { data, error } = await admin.rpc("agendamento_interno_v2", {
         p_data: entrada.data, p_inicio: h * 60 + m, p_profissional: profId(entrada.profissional),
         p_servicos: servIds(entrada.servicos), p_nome: String(entrada.nome || ctx.nomeCliente || "").slice(0, 80),
         p_tel: ctx.telefone, p_origem: "whatsapp", p_teste: ctx.teste,
+        p_extra: ex.extra, p_obs: obs || null, p_fotos: ctx.fotos.length ? ctx.fotos.slice(-5) : null,
       });
       if (error) throw new Error(error.message);
       ctx.acoes.push({ tipo: "agendou", id: data.id });
-      return `Agendado. id=${data.id}, duração ${data.duracao} min, total ${brl(data.total)}.`;
+      return `Agendado. id=${data.id}, duração reservada ${data.duracao} min, total ${brl(data.total)}.${ctx.fotos.length ? ` ${ctx.fotos.length} foto(s) de referência anexada(s) ao agendamento.` : ""}`;
     }
     if (nome === "meus_agendamentos") {
       const { data, error } = await admin.rpc("agente_meus_agendamentos", { p_tel: ctx.telefone });
@@ -287,13 +308,26 @@ ${listaProf}
 CLIENTE DESTA CONVERSA: WhatsApp ${ctx.telefone}${ctx.nomeCliente ? `, nome no WhatsApp: ${ctx.nomeCliente}` : ""}.
 
 COMO AGENDAR:
-1. Descubra o serviço (confirme se for ambíguo, ex.: "corte" pode ser vários; ofereça os mais comuns com preço).
-2. Pergunte o dia e se tem preferência de profissional.
-3. Use horarios_livres. Se o cliente já disse o período ou a hora (ex.: "depois das 14h"), ofereça até 9 horários livres a partir dali, em sequência. Se não disse e houver mais de 9 horários livres no dia, pergunte primeiro o período, com uma opção para cada período que tem horário livre (só os que aparecem em "Períodos com horário livre", ex.: "1 - Manhã – 4 horários", "2 - Tarde – 10 horários"); depois mostre até 9 horários daquele período e, se sobrarem outros períodos com vaga, coloque como última opção "Outro período". Se houver até 9 horários no dia, mostre todos.
+1. No começo do agendamento, faça estas duas perguntas na mesma mensagem (com "・ "):
+   ・ O horário é pra você ou pra outra pessoa?
+   ・ É a primeira vez de quem vai ser atendido aqui na ${cfg.nome_completo}?
+   - Se for para outra pessoa, pergunte o nome dela e, se parecer criança, a idade. O nome na agenda é o de quem vai ser atendido. Corte para criança (até uns 12 anos): use para_crianca=true em horarios_livres e agendar (o sistema reserva ${ctx.criancaExtra} min a mais).
+   - Se for a primeira vez: peça para descrever o corte que quer e o tipo de cabelo (liso, ondulado, cacheado ou crespo; curto, médio ou longo), ou mandar uma foto de referência. Use primeira_visita=true em horarios_livres e agendar (o horário fica com pelo menos ${ctx.primeiraMin} min) e coloque a descrição em observacao. Explique em meia frase que reservamos um tempo a mais na primeira vez.
+   - Se o cliente já respondeu isso nesta conversa, não pergunte de novo.
+2. Descubra o serviço (confirme se for ambíguo, ex.: "corte" pode ser vários; ofereça os mais comuns com preço).
+3. Pergunte o dia e se tem preferência de profissional.
+4. Use horarios_livres. Se o cliente já disse o período ou a hora (ex.: "depois das 14h"), ofereça até 9 horários livres a partir dali, em sequência. Se não disse e houver mais de 9 horários livres no dia, pergunte primeiro o período, com uma opção para cada período que tem horário livre (só os que aparecem em "Períodos com horário livre", ex.: "1 - Manhã – 4 horários", "2 - Tarde – 10 horários"); depois mostre até 9 horários daquele período e, se sobrarem outros períodos com vaga, coloque como última opção "Outro período". Se houver até 9 horários no dia, mostre todos.
    Se o cliente não tem preferência de profissional, escolha você o profissional do horário e não pergunte de novo.
-4. Pergunte o nome, se ainda não souber.
-5. Resuma (serviço, dia da semana e data, hora, profissional, preço) e peça confirmação.
-6. Só depois do "sim" do cliente, use agendar. Confirme com a mensagem final.
+5. Pergunte o nome, se ainda não souber.
+6. Resuma (serviço, dia da semana e data, hora, profissional, preço; e "primeira visita" ou "corte infantil" quando for o caso) e peça confirmação.
+7. Só depois do "sim" do cliente, use agendar. Confirme com a mensagem final.
+
+FOTOS: o cliente pode mandar foto do corte que quer. Quando chegar uma foto:
+- Agradeça e diga que a foto fica anexada ao agendamento para o profissional ver antes.
+- Pode descrever em poucas palavras o que vê (ex.: "degradê baixo com risco de lado") e usar isso em observacao.
+- Nunca diga se o corte fica bom na pessoa, se combina, nem prometa resultado igual à foto: quem avalia é o profissional na hora.
+- Se a foto não for de cabelo ou corte, diga com educação que só consegue usar fotos de referência de corte.
+- Se ainda não há agendamento em andamento, pergunte se ela quer marcar um horário com esse corte.
 Para remarcar: marque o novo horário primeiro e só então cancele o antigo.
 Para cancelar: use meus_agendamentos, confirme qual é, e use cancelar.
 
@@ -320,7 +354,10 @@ function historicoParaClaude(msgs: any[]) {
     else out.push({ role, content: blocos });
   };
   for (const m of msgs) {
-    if (m.papel === "cliente") { add("user", [{ type: "text", text: m.texto }]); continue; }
+    if (m.papel === "cliente") {
+      const t = m.dados?.foto ? `[O cliente enviou uma foto de referência${m.texto && m.texto !== "[foto]" ? `, com a legenda: ${m.texto.replace(/^\[foto\]\s*/, "")}` : ""}]` : m.texto;
+      add("user", [{ type: "text", text: t }]); continue;
+    }
     if (m.papel === "equipe") { add("assistant", [{ type: "text", text: `[Mensagem da equipe] ${m.texto}` }]); continue; }
     const fer = (m.dados?.acoes || []).filter((a: any) => a.tipo === "ferramenta");
     if (fer.length) {
@@ -360,7 +397,8 @@ function quebrarFrases(t: string) {
 }
 
 /** Processa uma mensagem do cliente e devolve a resposta do agente (ou null se a equipe assumiu). */
-export async function atender(admin: SupabaseClient, canal: "simulador" | "whatsapp", telefoneBruto: string, nome: string, texto: string, waMsgId?: string) {
+type Imagem = { caminho: string; base64: string; mime: string };
+export async function atender(admin: SupabaseClient, canal: "simulador" | "whatsapp", telefoneBruto: string, nome: string, texto: string, waMsgId?: string, imagem?: Imagem) {
   const chave = Deno.env.get("ANTHROPIC_API_KEY");
   if (!chave) throw new Error("A chave da Anthropic (ANTHROPIC_API_KEY) não está configurada nos segredos das Edge Functions.");
   const telefone = normalizarTelefone(telefoneBruto);
@@ -390,7 +428,10 @@ export async function atender(admin: SupabaseClient, canal: "simulador" | "whats
   const terminou = (ultimas || []).some((m: any) => (m.dados?.acoes || []).some((a: any) => a.tipo === "agendou" || a.tipo === "cancelou"));
   const sessaoNova = !ultimas?.length || parado > 6 * 3600 * 1000 || (terminou && parado > 15 * 60 * 1000);
   const agoraIso = new Date().toISOString();
-  await admin.from("mensagens").insert({ conversa_id: conv.id, papel: "cliente", texto: msg, dados: waMsgId ? { wa_msg_id: waMsgId } : null });
+  const dadosMsg: any = {};
+  if (waMsgId) dadosMsg.wa_msg_id = waMsgId;
+  if (imagem) dadosMsg.foto = imagem.caminho;
+  await admin.from("mensagens").insert({ conversa_id: conv.id, papel: "cliente", texto: msg, dados: Object.keys(dadosMsg).length ? dadosMsg : null });
   await admin.from("conversas").update({ ultima_msg: agoraIso, ...(sessaoNova ? { sessao_inicio: agoraIso } : {}), ...(nome ? { nome: nome.slice(0, 80) } : {}) }).eq("id", conv.id);
   const desde = sessaoNova ? agoraIso : inicioSessao;
 
@@ -431,6 +472,8 @@ export async function atender(admin: SupabaseClient, canal: "simulador" | "whats
     servCod: new Map((servicos || []).map((s: any, i: number) => [`S${i + 1}`, s])),
     profCod: new Map((equipe || []).map((p: any, i: number) => [`P${i + 1}`, p])),
     acoes: [], horasEquipe: agCfg?.horas_equipe || 12,
+    primeiraMin: Number(agCfg?.primeira_min) || 60, criancaExtra: Number(agCfg?.crianca_extra ?? 15),
+    fotos: (hist || []).map((m: any) => m.dados?.foto).filter(Boolean),
   };
   // Primeira resposta do atendimento
   const primeira = sessaoNova || !(hist || []).some((m: any) => m.papel !== "cliente");
@@ -447,6 +490,10 @@ export async function atender(admin: SupabaseClient, canal: "simulador" | "whats
   const sistema = montarSistema(cfg, servicos || [], equipe || [], ctx, agCfg, regras || [], primeira && !apresDono)
     + (apresDono ? "\n\nA apresentação do dono já vai junto antes da sua resposta: não se apresente de novo, responda direto ao pedido do cliente." : "");
   const mensagens: any[] = historicoParaClaude((hist || []).reverse());
+  // A foto que acabou de chegar vai para o modelo ver (só nesta resposta, para não repetir o custo depois)
+  if (imagem && mensagens.length && mensagens[mensagens.length - 1].role === "user") {
+    mensagens[mensagens.length - 1].content.unshift({ type: "image", source: { type: "base64", media_type: imagem.mime, data: imagem.base64 } });
+  }
 
   let resposta = "";
   let entradaTokens = 0, saidaTokens = 0;
@@ -636,6 +683,25 @@ async function permitido(admin: SupabaseClient, telefone: string) {
   return { ok: !lista.length || lista.includes(telefone), horas: data?.horas_equipe || 12 };
 }
 
+/** Baixa a foto do YCloud (até 5 MB, JPEG/PNG/WEBP) e salva no bucket privado "referencias". */
+async function baixarFoto(admin: SupabaseClient, link: string, tel: string, wamid: string): Promise<Imagem | null> {
+  try {
+    if (!/^https:\/\/api\.ycloud\.com\//.test(link)) { console.error("Link de foto inesperado", link.slice(0, 80)); return null; }
+    const r = await fetch(link, { headers: { "X-API-Key": Deno.env.get("YCLOUD_API_KEY")! } });
+    if (!r.ok) { console.error("Falha ao baixar foto", r.status); return null; }
+    const mime = (r.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+    if (!["image/jpeg", "image/png", "image/webp"].includes(mime)) { console.error("Tipo de foto não aceito", mime); return null; }
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    if (bytes.length > 5 * 1024 * 1024) { console.error("Foto grande demais", bytes.length); return null; }
+    const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
+    const caminho = `${tel}/${wamid.replace(/[^\w.-]/g, "_")}.${ext}`;
+    const up = await admin.storage.from("referencias").upload(caminho, bytes, { contentType: mime, upsert: true });
+    if (up.error) { console.error("Falha ao salvar foto", up.error.message); return null; }
+    let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return { caminho, base64: btoa(bin), mime };
+  } catch (e) { console.error("Erro com a foto", e); return null; }
+}
+
 async function processarYCloud(admin: SupabaseClient, ev: any) {
   const tipo = ev?.type;
   if (tipo === "whatsapp.inbound_message.received") {
@@ -657,8 +723,18 @@ async function processarYCloud(admin: SupabaseClient, ev: any) {
         await respostaDoLembrete(admin, tel, nome, botao?.payload || botao?.id || "", botao?.text || botao?.title || "", m.wamid || m.id);
         return;
       }
+      if (m.type === "image" && m.image?.link) {
+        // Foto de referência: guarda no armazenamento privado e o Seven vê a foto para responder
+        const wamid = m.wamid || m.id || crypto.randomUUID();
+        const img = await baixarFoto(admin, m.image.link, tel, wamid);
+        if (!img) { await enviarTexto(tel, "Não consegui abrir a foto. Pode mandar de novo?"); return; }
+        const legenda = String(m.image.caption || "").trim();
+        const r = await atender(admin, "whatsapp", tel, nome, legenda ? `[foto] ${legenda}` : "[foto]", wamid, img);
+        if (r.resposta) await marcarEnviada(admin, r.msgId, await enviarResposta(tel, r.resposta));
+        return;
+      }
       if (m.type !== "text") {
-        const id = await enviarTexto(tel, "Por enquanto eu só entendo mensagens de texto. Pode escrever o que você precisa?");
+        const id = await enviarTexto(tel, "Por enquanto eu só entendo mensagens de texto e fotos. Pode escrever o que você precisa?");
         if (!id) console.error("Não consegui responder mensagem não-texto");
         return;
       }

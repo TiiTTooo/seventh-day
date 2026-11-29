@@ -212,6 +212,8 @@ async function renderAgenda() {
         <div class="t">${fmtMin(v.inicio)}–${fmtMin(v.inicio + v.duracao)} · ${esc(v.cliente_nome)}</div>
         <div class="s">${esc((v.servicos || []).map(s => s.nome).join(" + "))} ${DONO ? " · " + money(v.total) : ""}${v.origem === "balcao" ? " · encaixe" : v.origem === "whatsapp" ? " · WhatsApp" : ""}${v.teste ? " · <b>teste</b>" : ""}</div>
         ${v.cliente_tel ? `<div class="s">${fmtTel(v.cliente_tel)}</div>` : ""}
+        ${v.observacao ? `<div class="s obs">${esc(v.observacao)}</div>` : ""}
+        ${(v.fotos || []).length ? `<div class="reffotos">${v.fotos.map(f => `<span data-foto="${esc(f)}"></span>`).join("")}</div>` : ""}
         ${v.status === "confirmado" && passou(v) ? `<div class="quick"><span>Já passou do horário:</span><button class="btn btn-sm qok" data-q="concluido" data-id="${v.id}">Atendido</button><button class="btn btn-sm qno" data-q="faltou" data-id="${v.id}">Faltou</button></div>` : ""}
         ${v.concluido_auto ? `<div class="s"><span class="tag">Confirmado automaticamente</span></div>` : ""}
         ${v.status === "confirmado" && v.lembrete_status ? `<div class="s">${tagLembrete(v.lembrete_status)}</div>` : ""}
@@ -226,6 +228,7 @@ async function renderAgenda() {
       ${(DONO || v.profissional_id === EU.id) ? `<div class="row"><button class="linkbtn" data-unb="${v.id}">Liberar horário</button></div>` : ""}</div>`).join("") : `<div class="empty">Agenda livre.</div>`}</div>`;
   }).join("") || `<div class="empty">Nenhum profissional atende pela agenda.</div>`;
   $("#cols").querySelectorAll("[data-q]").forEach(b => b.onclick = () => mudarStatus([b.dataset.id], b.dataset.q));
+  preencherFotos($("#cols"));
   renderPendentes();
   $("#cols").querySelectorAll("[data-st]").forEach(s => s.onchange = async () => { const { error } = await sb.from("agendamentos").update({ status: s.value }).eq("id", s.dataset.st); if (error) fail(error); else { toast("Situação atualizada."); renderAgenda(); } });
   $("#cols").querySelectorAll("[data-unb]").forEach(b => b.onclick = async () => { const { error } = await sb.from("bloqueios").delete().eq("id", b.dataset.unb); if (error) fail(error); else { toast("Horário liberado."); renderAgenda(); } });
@@ -822,6 +825,7 @@ async function agCarregar() {
   const { data: ms } = await sb.from("mensagens").select("papel,texto,dados,criado").eq("conversa_id", c.id).order("criado").limit(200);
   agMsgsCache = ms || [];
   box.innerHTML = agMsgsCache.map((m, i) => agBolha(m, i)).join("");
+  preencherFotos(box);
   box.querySelectorAll("[data-cor]").forEach(b => b.onclick = () => agCorrigir(+b.dataset.cor));
   box.scrollTop = box.scrollHeight;
   const hum = c.humano_ate && new Date(c.humano_ate) > new Date();
@@ -838,7 +842,23 @@ function agBolha(m, i) {
   const fer = (m.dados?.acoes || []).filter(a => a.tipo === "ferramenta");
   const det = fer.length ? `<details class="agdet"><summary>${fer.length} consulta(s) à agenda</summary>${fer.map(a => `<div><b>${esc(a.nome)}</b> ${esc(JSON.stringify(a.entrada))}<br><span>${esc(a.saida)}</span></div>`).join("")}</details>` : "";
   const cor = lado === "bot" && i !== undefined ? `<button class="agcor" data-cor="${i}">Corrigir esta resposta</button>` : "";
-  return `<div class="agb ${lado}"><div>${agWa(m.texto)}</div><time>${agFmtHora(m.criado)}</time>${det}${cor}</div>`;
+  const foto = m.dados?.foto ? `<div class="reffotos"><span data-foto="${esc(m.dados.foto)}"></span></div>` : "";
+  const txt = m.dados?.foto ? String(m.texto || "").replace(/^\[foto\]\s*/, "") : m.texto;
+  return `<div class="agb ${lado}">${foto}${txt ? `<div>${agWa(txt)}</div>` : ""}<time>${agFmtHora(m.criado)}</time>${det}${cor}</div>`;
+}
+/* Fotos de referência que o cliente mandou no WhatsApp (arquivo privado: link temporário de 1 hora) */
+async function preencherFotos(root) {
+  const els = [...root.querySelectorAll("[data-foto]:not([data-ok])")];
+  if (!els.length) return;
+  const caminhos = [...new Set(els.map(e => e.dataset.foto))];
+  const { data, error } = await sb.storage.from("referencias").createSignedUrls(caminhos, 3600);
+  if (error) return;
+  const url = Object.fromEntries((data || []).filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]));
+  els.forEach(e => {
+    e.dataset.ok = "1";
+    const u = url[e.dataset.foto];
+    e.innerHTML = u ? `<a href="${esc(u)}" target="_blank" rel="noopener" title="Abrir foto"><img src="${esc(u)}" alt="Foto de referência enviada pelo cliente" loading="lazy"></a>` : `<em>foto indisponível</em>`;
+  });
 }
 $("#agForm").onsubmit = async ev => {
   ev.preventDefault();
@@ -952,6 +972,12 @@ async function renderDecisoes() {
         <textarea id="dcAss" rows="4" maxlength="1000">${esc((c.assuntos_equipe || []).join("\n"))}</textarea>
         <label for="dcHoras" style="margin-top:10px">Depois de passar para a equipe, o agente fica sem responder por (horas)</label>
         <input id="dcHoras" type="number" min="1" max="72" value="${c.horas_equipe}">
+        <div class="dctempo">
+          <div><label for="dcPrimeira" style="margin-top:10px">Primeira visita: o horário fica com pelo menos (min)</label>
+          <input id="dcPrimeira" type="number" min="15" max="120" step="5" value="${c.primeira_min ?? 60}"></div>
+          <div><label for="dcCrianca" style="margin-top:10px">Corte de criança: minutos a mais</label>
+          <input id="dcCrianca" type="number" min="0" max="60" step="5" value="${c.crianca_extra ?? 15}"></div>
+        </div>
         <label for="dcDizer" style="margin-top:10px">Dicas do que dizer (jeito de falar)</label>
         <textarea id="dcDizer" rows="3" maxlength="2000" placeholder="Ex.: chamar o cliente de &quot;mano&quot; só se ele falar assim primeiro; lembrar que temos estacionamento na rua de trás; elogiar a escolha do corte.">${esc(c.dizer || "")}</textarea>
         <label class="sw" style="margin-top:10px"><input type="checkbox" id="dcSabado" ${c.pausa_sabado !== false ? "checked" : ""}> Guardar o sábado: do pôr do sol de sexta ao pôr do sol de sábado não sai lembrete nem aviso automático (os lembretes de domingo saem no sábado à noite)</label>
@@ -980,7 +1006,7 @@ async function renderDecisoes() {
     const dias = [...box.querySelectorAll("[data-dia]")].filter(x => x.checked).map(x => +x.dataset.dia);
     if ($("#dcLim").checked && !dias.length) return toast("Escolha pelo menos um dia para o agente atender.");
     const numeros_teste = $("#dcTeste").value.split("\n").map(x => x.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "")).filter(x => x.length >= 10 && x.length <= 11).slice(0, 10);
-    const { error } = await sb.from("agente_config").update({ pausa_sabado: $("#dcSabado").checked, dizer: $("#dcDizer").value.trim(), nao_dizer: $("#dcNaoDizer").value.trim(), nome_agente: $("#dcNome").value.trim(), apresentacao: $("#dcApres").value.trim(), numeros_teste, horario_limitado: $("#dcLim").checked, hora_inicio: $("#dcIni").value || "08:00", hora_fim: $("#dcFim").value || "22:00", dias, mensagem_fora: $("#dcFora").value.trim(), ativo: $("#dcAtivo").checked, assuntos_equipe: assuntos, horas_equipe: Math.min(72, Math.max(1, +$("#dcHoras").value || 12)), instrucoes: $("#dcInst").value.trim(), atualizado: new Date().toISOString() }).eq("id", 1);
+    const { error } = await sb.from("agente_config").update({ primeira_min: Math.min(120, Math.max(15, +$("#dcPrimeira").value || 60)), crianca_extra: Math.min(60, Math.max(0, +$("#dcCrianca").value || 0)), pausa_sabado: $("#dcSabado").checked, dizer: $("#dcDizer").value.trim(), nao_dizer: $("#dcNaoDizer").value.trim(), nome_agente: $("#dcNome").value.trim(), apresentacao: $("#dcApres").value.trim(), numeros_teste, horario_limitado: $("#dcLim").checked, hora_inicio: $("#dcIni").value || "08:00", hora_fim: $("#dcFim").value || "22:00", dias, mensagem_fora: $("#dcFora").value.trim(), ativo: $("#dcAtivo").checked, assuntos_equipe: assuntos, horas_equipe: Math.min(72, Math.max(1, +$("#dcHoras").value || 12)), instrucoes: $("#dcInst").value.trim(), atualizado: new Date().toISOString() }).eq("id", 1);
     if (error) return fail(error); toast("Decisões salvas.");
   };
   $("#dcLim").onchange = () => $("#dcHorBox").classList.toggle("hidden", !$("#dcLim").checked);
