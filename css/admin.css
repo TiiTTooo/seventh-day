@@ -280,3 +280,6 @@ body.adm{background:#E7E6E3;min-height:100vh}
 .agb .reffotos img{width:180px;height:auto;max-height:240px}
 .dctempo{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 @media(max-width:560px){.dctempo{grid-template-columns:1fr}}
+.notif{flex-wrap:wrap}
+.notif span{flex:1 1 260px}
+.notif .btn{flex:none}

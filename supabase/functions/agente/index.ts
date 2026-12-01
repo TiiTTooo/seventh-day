@@ -233,6 +233,7 @@ async function executar(nome: string, entrada: any, ctx: Ctx): Promise<string> {
         humano_ate: new Date(Date.now() + ctx.horasEquipe * 3600 * 1000).toISOString(), motivo_humano: motivo,
       }).eq("id", ctx.conversaId);
       ctx.acoes.push({ tipo: "chamou_equipe", motivo });
+      if (!ctx.teste) await avisarChamado(admin, ctx.nomeCliente, ctx.telefone, motivo);
       return "Equipe avisada. A partir de agora uma pessoa responde; você não deve mais responder nesta conversa.";
     }
     return "Ferramenta desconhecida.";
@@ -971,15 +972,100 @@ async function enviarResumosDaNoite(admin: SupabaseClient) {
   return n;
 }
 
+// ===================== Notificações do app (Web Push) =====================
+// Web Push (RFC 8291 aes128gcm + VAPID RFC 8292) só com WebCrypto
+const encP = new TextEncoder();
+const b64uP = {
+  dec: (s: string) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); },
+  enc: (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+};
+const junta = (...partes: Uint8Array[]) => { const n = partes.reduce((t, p) => t + p.length, 0); const o = new Uint8Array(n); let i = 0; for (const p of partes) { o.set(p, i); i += p.length; } return o; };
+async function hmac(chave: Uint8Array, dados: Uint8Array) {
+  const k = await crypto.subtle.importKey("raw", chave, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", k, dados));
+}
+async function cifrarPush(payload: string, p256dhB64: string, authB64: string) {
+  const uaPub = b64uP.dec(p256dhB64), auth = b64uP.dec(authB64);
+  const as = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey("raw", as.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPub, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, as.privateKey, 256));
+  const prkKey = await hmac(auth, ecdh);
+  const ikm = await hmac(prkKey, junta(encP.encode("WebPush: info\0"), uaPub, asPub, new Uint8Array([1])));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hmac(salt, ikm);
+  const cek = (await hmac(prk, junta(encP.encode("Content-Encoding: aes128gcm\0"), new Uint8Array([1])))).slice(0, 16);
+  const nonce = (await hmac(prk, junta(encP.encode("Content-Encoding: nonce\0"), new Uint8Array([1])))).slice(0, 12);
+  const k = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, k, junta(encP.encode(payload), new Uint8Array([2]))));
+  const rs = new Uint8Array([0, 0, 16, 0]);
+  return junta(salt, rs, new Uint8Array([asPub.length]), asPub, ct);
+}
+async function jwtVapid(endpoint: string, jwk: any, sub: string) {
+  const aud = new URL(endpoint).origin;
+  const cab = b64uP.enc(encP.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const corpo = b64uP.enc(encP.encode(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub })));
+  const chave = await crypto.subtle.importKey("jwk", { ...jwk, ext: true }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, chave, encP.encode(`${cab}.${corpo}`));
+  return `${cab}.${corpo}.${b64uP.enc(sig)}`;
+}
+
+let VAPID: any = null;
+const VAPID_PUBLICA = "BEiVcdiNPK6TewpLRmGteomkGOcZwSOa0-P7RTsWJlE5ZmIdao6d6uei_h2ZZnObVgGT7PnwEqQabv3Mh8-G4Cc";
+/** Notificação no celular/computador de quem instalou o painel e ativou os avisos. */
+async function enviarPush(admin: SupabaseClient, userIds: string[], titulo: string, corpo: string, url = "/admin.html", tag?: string) {
+  try {
+    const ids = [...new Set(userIds.filter(Boolean))];
+    if (!ids.length) return;
+    if (!VAPID) {
+      const { data } = await admin.from("segredos_internos").select("valor").eq("nome", "vapid_jwk").maybeSingle();
+      if (!data?.valor) return;
+      VAPID = JSON.parse(data.valor);
+    }
+    const { data: subs } = await admin.from("push_inscricoes").select("id,endpoint,p256dh,auth").in("user_id", ids);
+    const msg = JSON.stringify({ titulo, corpo: corpo.slice(0, 300), url, tag: tag || null });
+    for (const sb of subs || []) {
+      try {
+        const body = await cifrarPush(msg, sb.p256dh, sb.auth);
+        const jwt = await jwtVapid(sb.endpoint, VAPID, "https://seventh-day-glgv.vercel.app");
+        const r = await fetch(sb.endpoint, {
+          method: "POST",
+          headers: { "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "86400", Urgency: "high", Authorization: `vapid t=${jwt}, k=${VAPID_PUBLICA}` },
+          body,
+        });
+        if (r.status === 404 || r.status === 410) await admin.from("push_inscricoes").delete().eq("id", sb.id); // aparelho saiu
+        else if (!r.ok) console.error("Push recusado", r.status, (await r.text()).slice(0, 200));
+      } catch (e) { console.error("Falha num push", e); }
+    }
+  } catch (e) { console.error("Falha ao enviar push", e); }
+}
+
+/** O Seven passou a conversa para a equipe: avisa o dono no WhatsApp pessoal (fora da pausa do sábado). */
+const fmtTel = (t: string) => t.length === 11 ? `(${t.slice(0, 2)}) ${t.slice(2, 7)}-${t.slice(7)}` : t;
+async function avisarChamado(admin: SupabaseClient, nome: string, tel: string, motivo: string) {
+  try {
+    if (await pausaAtiva(admin)) return;
+    const { data: quem } = await admin.from("equipe").select("whatsapp,user_id").eq("ativo", true).eq("avisos", true)
+      .in("papel", ["dono", "master"]);
+    await enviarPush(admin, (quem || []).map((p: any) => p.user_id), "Cliente esperando a equipe", `${nome || "Cliente"} ${fmtTel(tel)}: ${motivo || "quer falar com a equipe"}`, "/admin.html?aba=agente", "chamado-" + tel);
+    for (const p of (quem || []).filter((q: any) => q.whatsapp)) {
+      await enviarModelo("chamado_equipe", p.whatsapp, [umaLinha(nome || "Cliente", 60), fmtTel(tel), umaLinha(motivo || "quer falar com a equipe", 200)]);
+    }
+  } catch (e) { console.error("Falha ao avisar a equipe", e); }
+}
+
 /** Aviso na hora quando um horário de hoje ou amanhã é marcado, remarcado ou cancelado. */
 async function avisarMudanca(admin: SupabaseClient, corpo: any) {
   const { data: a } = await admin.from("agendamentos").select("id,data,inicio,cliente_nome,servicos,profissional_id,teste").eq("id", corpo.id).maybeSingle();
   if (!a || a.teste) return;
   const avisar = async (profId: string, rotulo: string, data: string, inicio: number) => {
     const { data: p } = await admin.from("equipe").select("nome,whatsapp,avisos,user_id").eq("id", profId).maybeSingle();
-    if (!p?.whatsapp || !p.avisos) return;
+    if (!p?.avisos) return;
     if (corpo.por && p.user_id === corpo.por) return; // foi ele mesmo que mexeu
     const quando = data === agoraSP().data ? `hoje (${diaExtenso(data)})` : `amanhã (${diaExtenso(data)})`;
+    const rot = rotulo.charAt(0).toUpperCase() + rotulo.slice(1);
+    await enviarPush(admin, [p.user_id], rot, `${quando} às ${hhmm(inicio)} · ${a.cliente_nome} · ${(a.servicos || []).map((s: any) => s.nome).join(" + ")}`, "/admin.html?aba=agenda", "agenda-" + a.id);
+    if (!p.whatsapp) return;
     await enviarModelo("aviso_agenda", p.whatsapp, [umaLinha(rotulo, 120), umaLinha(quando, 60), hhmm(inicio),
       umaLinha(a.cliente_nome, 60), umaLinha((a.servicos || []).map((s: any) => s.nome).join(" + "), 120)]);
   };
@@ -1074,6 +1160,10 @@ Deno.serve(async (req) => {
     if (!u?.user) return new Response(JSON.stringify({ erro: "Entre no painel." }), { status: 401, headers: h });
     const { data: membro } = await admin.from("equipe").select("papel").eq("user_id", u.user.id).eq("ativo", true).maybeSingle();
     const corpo = await req.json().catch(() => ({}));
+    if (corpo.acao === "push_teste" && membro) {
+      await enviarPush(admin, [u.user.id], "Avisos ligados ✅", "É assim que o painel da Seventh Day vai te avisar de novos horários e de clientes esperando a equipe.", "/admin.html", "teste");
+      return new Response(JSON.stringify({ ok: true }), { headers: h });
+    }
     if (corpo.acao === "lembretes_manual" && membro) {
       return new Response(JSON.stringify(await processarLembretes(admin, "manual")), { headers: h });
     }

@@ -108,6 +108,9 @@ async function iniciar(session) {
   await carregarBase();
   // Ao recarregar, volta para a aba em que estava (se a pessoa tiver acesso a ela)
   let salva = null; try { salva = sessionStorage.getItem("sd_aba"); } catch { /* sem armazenamento */ }
+  // Aviso tocado no celular abre direto a aba certa (ex.: admin.html?aba=agente)
+  const abaUrl = new URLSearchParams(location.search).get("aba");
+  if (abaUrl) { salva = abaUrl; history.replaceState(null, "", location.pathname); }
   const btnSalva = salva && document.querySelector(`.atabs button[data-tab="${CSS.escape(salva)}"]`);
   abrirAba(btnSalva && !btnSalva.classList.contains("hidden") ? salva : "agenda");
   ouvirNovos();
@@ -344,15 +347,72 @@ function ouvirNovos() {
   avisoPermissao();
   ouvirEquipe();
 }
-function avisoPermissao() {
+/* ===================== app no celular e avisos (push) ===================== */
+const VAPID_PUBLICA = "BEiVcdiNPK6TewpLRmGteomkGOcZwSOa0-P7RTsWJlE5ZmIdao6d6uei_h2ZZnObVgGT7PnwEqQabv3Mh8-G4Cc";
+let pedidoInstalar = null;
+const ehIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const instalado = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushOk = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); pedidoInstalar = e; avisoPermissao(); });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+const chaveVapid = () => { const s = VAPID_PUBLICA.replace(/-/g, "+").replace(/_/g, "/"); const b = atob(s + "=".repeat((4 - s.length % 4) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+async function inscricaoAtual() {
+  if (!pushOk()) return null;
+  const reg = await navigator.serviceWorker.ready; return reg.pushManager.getSubscription();
+}
+async function ativarAvisos() {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { toast("Os avisos não foram liberados neste aparelho."); return avisoPermissao(); }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveVapid() });
+    const j = sub.toJSON();
+    await sb.from("push_inscricoes").delete().eq("endpoint", j.endpoint);
+    const { error } = await sb.from("push_inscricoes").insert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, aparelho: navigator.userAgent.slice(0, 200) });
+    if (error) throw error;
+    toast("Avisos ligados neste aparelho.");
+    avisoPermissao();
+  } catch (e) { fail(e); }
+}
+async function testarAviso(btn) {
+  btn.disabled = true;
+  try {
+    const { data: s } = await sb.auth.getSession();
+    const r = await fetch(SD_CONFIG.url + "/functions/v1/agente", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.session.access_token, apikey: SD_CONFIG.key }, body: JSON.stringify({ acao: "push_teste" }) });
+    if (!r.ok) throw new Error("Não consegui mandar o teste.");
+    toast("Teste enviado. Deve chegar em alguns segundos.");
+  } catch (e) { fail(e); } finally { btn.disabled = false; }
+}
+async function avisoPermissao() {
   const box = $("#notifBar"); if (!box) return;
-  if (!("Notification" in window)) { box.classList.add("hidden"); return; }
-  if (Notification.permission === "granted") { box.classList.add("hidden"); return; }
   box.classList.remove("hidden");
-  box.innerHTML = Notification.permission === "denied"
-    ? `Os avisos do navegador estão bloqueados. Com o painel aberto, novos agendamentos ainda aparecem na tela com som. Para receber também com a aba minimizada, libere as notificações deste site no cadeado ao lado do endereço.`
-    : `<span>Ative os avisos para saber de novos agendamentos mesmo com o painel minimizado.</span><button class="btn btn-brass btn-sm" id="notifOn">Ativar avisos</button>`;
-  const b = $("#notifOn"); if (b) b.onclick = async () => { await Notification.requestPermission(); avisoPermissao(); if (Notification.permission === "granted") toast("Avisos ativados neste aparelho."); };
+  // iPhone/iPad: os avisos só funcionam com o painel instalado na Tela de Início
+  if (ehIOS() && !instalado()) {
+    box.innerHTML = `<span><b>Instale o painel como app</b> para receber avisos no iPhone: toque em <b>Compartilhar</b> (o quadrado com a seta) e depois em <b>Adicionar à Tela de Início</b>. Depois abra pelo ícone da Seventh Day.</span>`;
+    return;
+  }
+  const botaoInstalar = pedidoInstalar && !instalado() ? `<button class="btn btn-ghost btn-sm" id="appInstalar">Instalar app</button>` : "";
+  if (!pushOk()) {
+    if (botaoInstalar) { box.innerHTML = `<span>Instale o painel como app neste aparelho.</span>${botaoInstalar}`; ligarInstalar(); }
+    else box.classList.add("hidden");
+    return;
+  }
+  const sub = await inscricaoAtual().catch(() => null);
+  if (Notification.permission === "denied") {
+    box.innerHTML = `<span>Os avisos estão bloqueados neste aparelho. Para liberar, abra as configurações de notificação do navegador (ou do app) e permita a Seventh Day.</span>${botaoInstalar}`;
+  } else if (Notification.permission === "granted" && sub) {
+    box.innerHTML = `<span>Avisos ligados neste aparelho: novo horário, cancelamento e cliente esperando a equipe.</span><button class="btn btn-ghost btn-sm" id="appTeste">Mandar um teste</button>${botaoInstalar}`;
+    $("#appTeste").onclick = (e) => testarAviso(e.currentTarget);
+  } else {
+    box.innerHTML = `<span>Receba avisos de novos horários e de clientes esperando a equipe, mesmo com o painel fechado.</span><button class="btn btn-brass btn-sm" id="notifOn">Ativar avisos</button>${botaoInstalar}`;
+    $("#notifOn").onclick = ativarAvisos;
+  }
+  ligarInstalar();
+}
+function ligarInstalar() {
+  const b = $("#appInstalar"); if (!b) return;
+  b.onclick = async () => { if (!pedidoInstalar) return; pedidoInstalar.prompt(); await pedidoInstalar.userChoice.catch(() => {}); pedidoInstalar = null; avisoPermissao(); };
 }
 
 /* ===================== clientes ===================== */
