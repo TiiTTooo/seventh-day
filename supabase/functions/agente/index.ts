@@ -94,6 +94,8 @@ type Ctx = {
   primeiraMin: number;   // primeira visita: duração mínima do horário
   criancaExtra: number;  // corte de criança: minutos a mais
   fotos: string[];       // fotos de referência mandadas neste atendimento
+  conhecidos: string[];  // pessoas já atendidas/marcadas por este número
+  jaCliente: boolean;    // este número já disse que não é a primeira vez (ou já marcou)
 };
 
 const FERRAMENTAS = [
@@ -209,6 +211,8 @@ async function executar(nome: string, entrada: any, ctx: Ctx): Promise<string> {
       });
       if (error) throw new Error(error.message);
       ctx.acoes.push({ tipo: "agendou", id: data.id });
+      // Lembra que este número já é cliente: na próxima vez o Seven não pergunta se é a primeira vez
+      await admin.from("conversas").update({ ja_cliente: true }).eq("id", ctx.conversaId);
       return `Agendado. id=${data.id}, duração reservada ${data.duracao} min, total ${brl(data.total)}.${ctx.fotos.length ? ` ${ctx.fotos.length} foto(s) de referência anexada(s) ao agendamento.` : ""}`;
     }
     if (nome === "meus_agendamentos") {
@@ -272,7 +276,7 @@ function montarSistema(cfg: any, servicos: any[], equipe: any[], ctx: Ctx, agCfg
 
 FORMATO DAS MENSAGENS (siga sempre):
 - Cada frase em uma linha própria: depois de ponto final, exclamação ou interrogação, comece uma linha nova.
-- Faça no máximo 2 perguntas por mensagem. Quando fizer mais de uma pergunta, ou listar avisos e informações (que não são opções para escolher), coloque cada uma numa linha começando com "・ ", ex.:
+- Faça no máximo 2 perguntas por mensagem e nunca repita a mesma pergunta na mesma mensagem. Quando fizer mais de uma pergunta, ou listar avisos e informações (que não são opções para escolher), coloque cada uma numa linha começando com "・ ", ex.:
 ・ Qual dia fica melhor pra você?
 ・ Tem preferência de profissional?
 - Sempre que o cliente tiver que escolher (serviço, dia, horário, profissional, sim ou não), numere as opções, uma por linha, assim:
@@ -307,10 +311,15 @@ ${listaProf}
 
 CLIENTE DESTA CONVERSA: WhatsApp ${ctx.telefone}${ctx.nomeCliente ? `, nome no WhatsApp: ${ctx.nomeCliente}` : ""}.
 
+HISTÓRICO DESTE NÚMERO: ${ctx.jaCliente || ctx.conhecidos.length
+    ? `já é cliente${ctx.conhecidos.length ? ` (já marcou para: ${ctx.conhecidos.join(", ")})` : ""}. NÃO pergunte se é a primeira vez para essas pessoas; pergunte só se o horário é pra ${ctx.conhecidos.length === 1 ? ctx.conhecidos[0] : "a mesma pessoa"} ou pra outra pessoa. Só pergunte se é a primeira vez quando for uma pessoa nova.`
+    : "nunca marcou por aqui."}
+
 COMO AGENDAR:
-1. No começo do agendamento, faça estas duas perguntas na mesma mensagem (com "・ "):
+1. No começo do agendamento, faça estas duas perguntas numa mensagem só, cada uma UMA VEZ, na linha com "・ " (não escreva a mesma pergunta duas vezes, nem sem o "・ " antes):
    ・ O horário é pra você ou pra outra pessoa?
    ・ É a primeira vez de quem vai ser atendido aqui na ${cfg.nome_completo}?
+   (Se o HISTÓRICO DESTE NÚMERO disser que já é cliente, siga o que está lá.)
    - Se for para outra pessoa, pergunte o nome dela e, se parecer criança, a idade. O nome na agenda é o de quem vai ser atendido. Corte para criança (até uns 12 anos): use para_crianca=true em horarios_livres e agendar (o sistema reserva ${ctx.criancaExtra} min a mais).
    - Se for a primeira vez: peça para descrever o corte que quer e o tipo de cabelo (liso, ondulado, cacheado ou crespo; curto, médio ou longo), ou mandar uma foto de referência. Use primeira_visita=true em horarios_livres e agendar (o horário fica com pelo menos ${ctx.primeiraMin} min) e coloque a descrição em observacao. Explique em meia frase que reservamos um tempo a mais na primeira vez.
    - Se o cliente já respondeu isso nesta conversa, não pergunte de novo.
@@ -396,6 +405,22 @@ function quebrarFrases(t: string) {
   }).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/** Tira linhas repetidas (o modelo às vezes escreve a pergunta solta e de novo com "・ "). */
+function semRepetidas(t: string) {
+  const chave = (l: string) => l.replace(/^\s*・\s*/, "").trim().toLowerCase();
+  const linhas = t.split("\n");
+  const comMarcador = new Set(linhas.filter((l) => /^\s*・/.test(l)).map(chave));
+  const vistas = new Set<string>();
+  return linhas.filter((l) => {
+    const k = chave(l);
+    if (!k) return true;
+    if (!/^\s*・/.test(l) && comMarcador.has(k)) return false; // a versão com "・" fica
+    if (vistas.has(k + (/^\s*・/.test(l) ? "•" : ""))) return false;
+    vistas.add(k + (/^\s*・/.test(l) ? "•" : ""));
+    return true;
+  }).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 /** Processa uma mensagem do cliente e devolve a resposta do agente (ou null se a equipe assumiu). */
 type Imagem = { caminho: string; base64: string; mime: string };
 export async function atender(admin: SupabaseClient, canal: "simulador" | "whatsapp", telefoneBruto: string, nome: string, texto: string, waMsgId?: string, imagem?: Imagem) {
@@ -452,6 +477,11 @@ export async function atender(admin: SupabaseClient, canal: "simulador" | "whats
     admin.from("agente_config").select("*").eq("id", 1).maybeSingle(),
     admin.from("agente_regras").select("quando,resposta").eq("ativo", true).order("criado").limit(60),
   ]);
+  const { data: anteriores } = canal === "whatsapp"
+    ? await admin.from("agendamentos").select("cliente_nome").eq("cliente_tel", telefone).eq("teste", false)
+      .in("status", ["confirmado", "concluido"]).order("data", { ascending: false }).limit(20)
+    : { data: [] as any[] };
+  const conhecidos = [...new Set((anteriores || []).map((a: any) => String(a.cliente_nome || "").trim()).filter(Boolean))].slice(0, 5);
   if (agCfg && agCfg.ativo === false) return { resposta: null, humano: false, desligado: true, acoes: [] };
   if (agCfg && !dentroDoHorario(agCfg)) {
     // Fora do horário: silêncio, ou a mensagem automática no máximo uma vez a cada 6 horas por conversa
@@ -474,6 +504,7 @@ export async function atender(admin: SupabaseClient, canal: "simulador" | "whats
     acoes: [], horasEquipe: agCfg?.horas_equipe || 12,
     primeiraMin: Number(agCfg?.primeira_min) || 60, criancaExtra: Number(agCfg?.crianca_extra ?? 15),
     fotos: (hist || []).map((m: any) => m.dados?.foto).filter(Boolean),
+    conhecidos, jaCliente: !!conv.ja_cliente,
   };
   // Primeira resposta do atendimento
   const primeira = sessaoNova || !(hist || []).some((m: any) => m.papel !== "cliente");
@@ -514,7 +545,7 @@ export async function atender(admin: SupabaseClient, canal: "simulador" | "whats
     if (i === MAX_RODADAS - 1) resposta = textos || "Desculpe, não consegui concluir agora. Vou chamar alguém da equipe.";
   }
   if (!resposta) resposta = "Desculpe, não entendi. Pode repetir?";
-  resposta = quebrarFrases(resposta);
+  resposta = semRepetidas(quebrarFrases(resposta));
   if (apresDono) resposta = apresDono + "\n\n" + resposta;
 
   const { data: salva } = await admin.from("mensagens").insert({
