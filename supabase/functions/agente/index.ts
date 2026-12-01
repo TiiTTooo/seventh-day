@@ -289,6 +289,22 @@ Depois da lista, diga em uma linha: "Responda com o número da opção."
 - Ao oferecer dias para agendar, mostre no máximo os 6 próximos dias abertos e coloque SEMPRE como última opção "Outra data – escolher um dia mais pra frente". Se o cliente escolher essa opção, peça para ele escrever o dia (ex.: 28/11) e confira na lista DIAS PARA AGENDAR se está aberto.
 - Cada opção é um texto curto (no WhatsApp elas viram botões): nome curto primeiro e detalhes depois de " – ", ex.: "Corte masculino – R$ 45,00 (30 min)". Para sim ou não, use "1 - Sim" e "2 - Não".
 - A lista de opções vem sempre por último na mensagem.
+- RESUMO (antes de marcar) e CONFIRMAÇÃO (depois de marcar) seguem sempre este formato, com os rótulos em *negrito* e SEM "・" (o "・" é só para perguntas e avisos):
+  Resumo:
+  Fechado! Confere o resumo:
+  *Serviço:* Corte 3D
+  *Dia:* quinta-feira, 10/12
+  *Hora:* 13:30
+  *Profissional:* Roque
+  *Preço:* R$ 42,00 (R$ 40 no Pix ou dinheiro)
+  (se for o caso, uma linha *Obs.:* primeira visita / corte infantil)
+  depois as perguntas que faltarem, com "・ " (ex.: ・ Posso confirmar? ・ Qual nome coloco na agenda?)
+  Confirmação:
+  Pronto, Victor! Seu horário está marcado. ✅
+  *Serviço:* … *Dia:* … *Hora:* … *Profissional:* … *Preço:* … (um por linha, como no resumo)
+  (linha vazia)
+  Endereço: ${cfg.endereco || "(endereço da barbearia)"}
+  Até lá! 💈
 - Se o cliente responder só com um número, ele escolheu a opção com esse número da sua última mensagem. Se o número não existir na lista, peça para escolher de novo.
 
 AGORA: ${ag.data} (${DIAS[ag.dow]}), ${ag.hora}, horário de São Paulo.
