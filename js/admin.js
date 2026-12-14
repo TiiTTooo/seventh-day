@@ -47,11 +47,13 @@ document.querySelectorAll(".tabs-mini button").forEach(b => b.onclick = () => {
   $("#lPass").autocomplete = modo === "entrar" ? "current-password" : "new-password";
   $("#lErr").classList.add("hidden"); $("#lOk").classList.add("hidden");
 });
-async function resolverEmail(v) {
-  if (v.includes("@")) return v;
-  const { data, error } = await sb.rpc("email_do_usuario", { p_usuario: v });
-  if (error) throw error;
-  return data || null;
+// Login/recuperação por nome de usuário: o e-mail é resolvido no servidor
+// (Edge Function "entrar") e nunca chega ao navegador.
+async function porUsuario(corpo) {
+  const r = await fetch(SD_CONFIG.url + "/functions/v1/entrar", { method: "POST", headers: { "content-type": "application/json", apikey: SD_CONFIG.key, authorization: "Bearer " + SD_CONFIG.key }, body: JSON.stringify(corpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "Usuário ou senha incorretos.");
+  return j;
 }
 async function doLogin() {
   let email = $("#lEmail").value.trim().toLowerCase(); const pass = $("#lPass").value;
@@ -59,8 +61,14 @@ async function doLogin() {
   if (!email || pass.length < 8) { err.textContent = "Digite o e-mail e uma senha com pelo menos 8 caracteres."; err.classList.remove("hidden"); return; }
   $("#lBtn").disabled = true;
   if (modo === "entrar") {
-    try { email = await resolverEmail(email); } catch (e) { err.textContent = traduz(e.message); err.classList.remove("hidden"); $("#lBtn").disabled = false; return; }
-    if (!email) { err.textContent = "Usuário ou senha incorretos."; err.classList.remove("hidden"); $("#lBtn").disabled = false; return; }
+    if (!email.includes("@")) {
+      try {
+        const s = await porUsuario({ acao: "entrar", usuario: email, senha: pass });
+        const { error } = await sb.auth.setSession({ access_token: s.access_token, refresh_token: s.refresh_token });
+        if (error) throw error;
+      } catch (e) { err.textContent = traduz(e.message); err.classList.remove("hidden"); }
+      $("#lBtn").disabled = false; return;
+    }
     const { error } = await sb.auth.signInWithPassword({ email, password: pass });
     if (error) { err.textContent = traduz(error.message); err.classList.remove("hidden"); }
   } else {
@@ -77,7 +85,7 @@ $("#lBtn").onclick = doLogin;
 $("#lPass").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
 $("#lForgot").onclick = async () => {
   let email = $("#lEmail").value.trim().toLowerCase();
-  if (email && !email.includes("@")) { try { email = await resolverEmail(email); } catch (e) { return fail(e); } if (!email) { $("#lOk").textContent = "Se o usuário existir, o link vai para o e-mail cadastrado."; $("#lOk").classList.remove("hidden"); return; } }
+  if (email && !email.includes("@")) { try { await porUsuario({ acao: "recuperar", usuario: email, redirect: location.origin + location.pathname }); } catch (e) { return fail(e); } $("#lOk").textContent = "Se o usuário existir, o link vai para o e-mail cadastrado."; $("#lOk").classList.remove("hidden"); return; }
   if (!email) { $("#lErr").textContent = "Digite seu e-mail acima e clique de novo em Esqueci minha senha."; $("#lErr").classList.remove("hidden"); return; }
   const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
   if (error) fail(error); else { $("#lOk").textContent = "Se o e-mail estiver cadastrado, você vai receber um link para criar uma nova senha."; $("#lOk").classList.remove("hidden"); }
