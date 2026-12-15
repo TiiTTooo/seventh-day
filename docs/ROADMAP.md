@@ -1,0 +1,38 @@
+# Roadmap do Seventh Day
+
+## Painel de status — fonte única (criado em 15/12/2026)
+Regras (aprovadas pelo Tito em 14/12/2026):
+- Este arquivo na `main` é o único roadmap do Seventh Day. ChatGPT e Claude leem esta tabela antes de começar qualquer tarefa.
+- O roadmap só muda dentro de um PR, junto com o código que o justifica. Quem termina a tarefa atualiza a tabela.
+- Tito constrói pelo ChatGPT, que pode subir direto na `main`; o Claude revisa depois (commits, código, banco e segurança).
+- Cada item tem **um** status, uma **prova** e a **origem**.
+  - Status: `planejado`, `em construção`, `em produção`, `bloqueado` (espera decisão do Tito).
+  - Prova: PR, migration, SHA ou teste executado. Sem prova, o item não é `em produção`.
+  - Origem: `Tito` (decisão dele, com data) ou `sugestão` (de ChatGPT ou Claude; não construir sem o Tito confirmar).
+
+### Em produção
+Base levantada pelo histórico da `main` em 15/12/2026.
+| Item | Prova | Origem | Falta |
+| --- | --- | --- | --- |
+| Site com agendamento online (calendário, busca de serviços) e painel da equipe | commits de 10/11/2026; `criar_agendamento` confere tudo no servidor | Tito | — |
+| Convite obrigatório para a equipe, papéis Master/dono/profissional, faturamento só para dono e Master | commits de 10–11/11 | Tito | — |
+| Conta de cliente com Google, Minha conta, política de privacidade, avaliações | commits de 11/11 | Tito | — |
+| Agente "Seven" no WhatsApp (YCloud, coexistência): marca, remarca e cancela, regras editáveis, chama a equipe | commits de 12–30/11 | Tito | — |
+| Lembretes 24h antes, agenda da equipe às 21h, pausa do sábado (pôr do sol a pôr do sol) | commits de 13 e 16/11 | Tito | — |
+| Painel como app (PWA) com avisos por push e aviso no WhatsApp do dono | SHA 8d0b1ab (01/12) | Tito | — |
+| Login por usuário sem expor o e-mail da equipe (função `entrar` no servidor) | PR #1 (SHA e393322) | Tito 14/12 (auditoria) | ninguém da equipe tem usuário cadastrado ainda, então o login por usuário nunca foi testado de ponta a ponta |
+
+### Em construção
+| Item | Prova | Origem | Falta |
+| --- | --- | --- | --- |
+| — | — | — | — |
+
+### Planejado (sugestão — Tito confirmar antes de construir)
+| Item | Origem | Motivo |
+| --- | --- | --- |
+| Ligar a proteção contra senha vazada no Supabase | sugestão (Claude 14/12) | passo manual no painel do Supabase (Authentication) |
+
+### Bloqueado (espera o Tito)
+| Item | Pergunta |
+| --- | --- |
+| Próximas funções do Seventh Day | não há pedido do Tito registrado depois de 14/12. O que vem a seguir? |
