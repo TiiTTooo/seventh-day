@@ -35,4 +35,4 @@ Base levantada pelo histórico da `main` em 15/12/2026.
 ### Bloqueado (espera o Tito)
 | Item | Pergunta |
 | --- | --- |
-| Próximas funções do Seventh Day | não há pedido do Tito registrado depois de 14/12. O que vem a seguir? |
+| Próximas funções do Seventh Day | Tito 21/12: aguardando o retorno do dono da loja. Nada a construir até lá. |
