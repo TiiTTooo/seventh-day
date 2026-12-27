@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sobe um Postgres descartável só com as tabelas usadas pela limpeza e roda tests/limpeza_conversas.sql.
+# Sobe um Postgres descartável só com as tabelas usadas pela limpeza e roda os testes da limpeza de conversas e de agendamentos.
 # Uso: PGBIN=/usr/lib/postgresql/16/bin tests/limpeza_conversas.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,8 +15,12 @@ create schema storage;
 create table storage.objects(bucket_id text, name text, created_at timestamptz);
 create table conversas(id uuid primary key, canal text, telefone text, ultima_msg timestamptz not null default now());
 create table mensagens(id bigserial primary key, conversa_id uuid not null references conversas(id) on delete cascade, papel text, texto text, criado timestamptz not null default now());
-create table agendamentos(id bigserial primary key, cliente_nome text, created_at timestamptz, fotos text[]);
+create table agendamentos(id bigserial primary key, cliente_nome text, created_at timestamptz, fotos text[], data date default current_date, status text default 'concluido');
+create table avaliacoes(agendamento_id bigint primary key references agendamentos(id) on delete cascade, nota int);
 SQL
 "${PSQL[@]}" -f supabase/18_limpeza_conversas.sql
 "${PSQL[@]}" -f tests/limpeza_conversas.sql >/dev/null
 echo "Limpeza das conversas: tudo certo."
+"${PSQL[@]}" -f supabase/19_limpeza_agendamentos.sql
+"${PSQL[@]}" -f tests/limpeza_agendamentos.sql >/dev/null
+echo "Limpeza dos agendamentos: tudo certo."
