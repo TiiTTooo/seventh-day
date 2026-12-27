@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sobe um Postgres descartável só com as tabelas usadas pela limpeza e roda os testes da limpeza de conversas e de agendamentos.
+# Sobe um Postgres descartável só com as tabelas usadas pela limpeza e roda os testes das limpezas e da trava contra exclusão manual.
 # Uso: PGBIN=/usr/lib/postgresql/16/bin tests/limpeza_conversas.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,7 +24,11 @@ create function e_equipe() returns boolean language sql stable as $$ select curr
 alter table conversas enable row level security;
 alter table mensagens enable row level security;
 alter table storage.objects enable row level security;
-grant select, update, delete on conversas, mensagens to authenticated;
+grant select, update, delete on conversas, mensagens, agendamentos to authenticated;
+alter table agendamentos enable row level security;
+create policy agend_ler on agendamentos for select to authenticated using (e_dono());
+create policy agend_apagar on agendamentos for delete to authenticated using (e_dono());
+create policy conversas_dono_apagar on conversas for delete to authenticated using (e_dono());
 grant select on storage.objects to authenticated;
 create policy conversas_dono_ler on conversas for select to authenticated using (e_dono());
 create policy conversas_dono_editar on conversas for update to authenticated using (e_dono()) with check (e_dono());
@@ -39,3 +43,6 @@ echo "Conversas guardadas: tudo certo."
 "${PSQL[@]}" -f supabase/19_limpeza_agendamentos.sql
 "${PSQL[@]}" -f tests/limpeza_agendamentos.sql >/dev/null
 echo "Limpeza dos agendamentos: tudo certo."
+"${PSQL[@]}" -f supabase/20_sem_apagar_agendamento.sql
+"${PSQL[@]}" -f tests/sem_apagar_agendamento.sql >/dev/null
+echo "Agendamento sem exclusão manual: tudo certo."
