@@ -232,7 +232,7 @@ async function renderAgenda() {
         <div class="row">
           <select data-st="${v.id}" aria-label="Situação">${[["confirmado", "Confirmado"], ["concluido", "Concluído"], ["faltou", "Faltou"], ["cancelado", "Cancelado"]].map(([val, l]) => `<option value="${val}" ${v.status === val ? "selected" : ""}>${l}</option>`).join("")}</select>
           ${v.cliente_tel ? `<a target="_blank" rel="noopener" href="${waLink("55" + v.cliente_tel, `Olá ${v.cliente_nome}! Lembrete do seu horário na ${CFG.nome}: ${WDL[d.getDay()].toLowerCase()}, ${pad(d.getDate())}/${pad(d.getMonth() + 1)} às ${fmtMin(v.inicio)} com ${p.nome.split(" ")[0]}. Até lá!`)}">Lembrar no WhatsApp</a>` : ""}
-          ${DONO ? `<button class="linkbtn" data-move="${v.id}" style="color:var(--ink)">Remarcar</button>` : ""}
+          ${DONO ? `<button class="linkbtn" data-move="${v.id}" style="color:var(--ink)">Remarcar</button><button class="linkbtn" data-hist="${v.id}" style="color:var(--ink)">Histórico</button>` : ""}
         </div>
       </div>` : `
       <div class="appt block"><div class="t">${fmtMin(v.inicio)}–${fmtMin(v.fim)} · Bloqueado</div><div class="s">${esc(v.motivo || "Sem motivo")}${v.profissional_id === null ? " · salão todo" : ""}</div>
@@ -243,7 +243,27 @@ async function renderAgenda() {
   renderPendentes();
   $("#cols").querySelectorAll("[data-st]").forEach(s => s.onchange = async () => { const { error } = await sb.from("agendamentos").update({ status: s.value }).eq("id", s.dataset.st); if (error) fail(error); else { toast("Situação atualizada."); renderAgenda(); } });
   $("#cols").querySelectorAll("[data-unb]").forEach(b => b.onclick = async () => { const { error } = await sb.from("bloqueios").delete().eq("id", b.dataset.unb); if (error) fail(error); else { toast("Horário liberado."); renderAgenda(); } });
+  $("#cols").querySelectorAll("[data-hist]").forEach(b => b.onclick = () => verHistorico(AG.find(x => x.id === b.dataset.hist)));
   $("#cols").querySelectorAll("[data-move]").forEach(b => b.onclick = () => remarcar(AG.find(x => x.id === b.dataset.move)));
+}
+/* Quem mudou o quê e quando. O banco grava sozinho e ninguém edita (21_historico_agendamentos.sql) */
+async function verHistorico(ag) {
+  const { data, error } = await sb.from("agendamentos_historico").select("quando,quem,antes,depois").eq("agendamento_id", ag.id).order("quando", { ascending: false });
+  if (error) return fail(error);
+  const SIT = { confirmado: "Confirmado", concluido: "Concluído", faltou: "Faltou", cancelado: "Cancelado" };
+  const campos = {
+    data: ["Dia", v => v.split("-").reverse().join("/")], inicio: ["Horário", fmtMin], duracao: ["Duração", v => v + " min"],
+    profissional_id: ["Profissional", v => (EQUIPE.find(p => p.id === v) || { nome: "Pessoa removida" }).nome], servicos: ["Serviços", v => v.map(s => s.nome).join(" + ")],
+    total: ["Valor", v => brl(v)], cliente_nome: ["Nome", v => v], cliente_tel: ["WhatsApp", fmtTel], status: ["Situação", v => SIT[v] || v], observacao: ["Observação", v => v],
+  };
+  const val = (k, v) => v === null || v === undefined || v === "" ? "vazio" : campos[k][1](v);
+  const quando = iso => new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  openModal(`<h3>Histórico de ${esc(ag.cliente_nome)}</h3>
+    ${data.length ? data.map(h => `<div style="border-top:1px solid #eee;padding:10px 0;margin-top:10px"><b>${esc(h.quem)}</b> <span class="hint">${quando(h.quando)}</span>
+      ${Object.keys(campos).filter(k => k in h.depois).map(k => `<div>${campos[k][0]}: <s>${esc(val(k, h.antes[k]))}</s> → ${esc(val(k, h.depois[k]))}</div>`).join("")}</div>`).join("") : `<p style="margin-top:8px">Nenhuma alteração registrada.</p>`}
+    <p class="hint" style="margin-top:12px">Agendado em ${quando(ag.created_at)}. Este registro não pode ser editado nem apagado.</p>
+    <div style="display:flex;justify-content:flex-end;margin-top:18px"><button class="btn btn-ghost" id="hc">Fechar</button></div>`);
+  $("#hc").onclick = closeModal;
 }
 function confirmar(titulo, texto, botao, fn) {
   openModal(`<h3>${esc(titulo)}</h3><p style="margin-top:8px">${esc(texto)}</p><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px"><button class="btn btn-ghost" id="cc">Voltar</button><button class="btn btn-brass" id="ck">${esc(botao)}</button></div>`);

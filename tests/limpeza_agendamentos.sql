@@ -1,8 +1,8 @@
 -- Teste da limpeza de agendamentos em Postgres descartável, nunca no banco real. Uso: tests/limpeza_conversas.sh
 \set ON_ERROR_STOP on
 delete from agendamentos;
-insert into agendamentos(cliente_nome, data, status)
-select x.n, x.d::date, x.s from (select (now() at time zone 'America/Sao_Paulo')::date as hoje) h, lateral (values
+insert into agendamentos(cliente_nome, data, status, created_at)
+select x.n, x.d::date, x.s, least(x.d, now()) from (select (now() at time zone 'America/Sao_Paulo')::date as hoje) h, lateral (values
   ('vencido', hoje - interval '5 years' - interval '1 day', 'concluido'),
   ('no limite', hoje - interval '5 years', 'concluido'),
   ('recente', hoje - interval '1 year', 'cancelado'),

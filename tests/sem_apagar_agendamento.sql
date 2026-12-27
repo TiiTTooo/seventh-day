@@ -1,7 +1,7 @@
 -- Teste da trava contra exclusão manual em Postgres descartável, nunca no banco real. Uso: tests/limpeza_conversas.sh
 \set ON_ERROR_STOP on
 delete from agendamentos;
-insert into agendamentos(cliente_nome, data) values ('vencido', current_date - interval '6 years'), ('atual', current_date);
+insert into agendamentos(cliente_nome, data, created_at) values ('vencido', current_date - interval '6 years', now() - interval '6 years'), ('atual', current_date, now());
 insert into conversas(canal, telefone) values ('whatsapp', '11900000009');
 set teste.papel = 'dono'; set role authenticated;
 do $$ declare ok boolean := false; begin
