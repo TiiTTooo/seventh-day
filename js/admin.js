@@ -232,7 +232,7 @@ async function renderAgenda() {
         <div class="row">
           <select data-st="${v.id}" aria-label="Situação">${[["confirmado", "Confirmado"], ["concluido", "Concluído"], ["faltou", "Faltou"], ["cancelado", "Cancelado"]].map(([val, l]) => `<option value="${val}" ${v.status === val ? "selected" : ""}>${l}</option>`).join("")}</select>
           ${v.cliente_tel ? `<a target="_blank" rel="noopener" href="${waLink("55" + v.cliente_tel, `Olá ${v.cliente_nome}! Lembrete do seu horário na ${CFG.nome}: ${WDL[d.getDay()].toLowerCase()}, ${pad(d.getDate())}/${pad(d.getMonth() + 1)} às ${fmtMin(v.inicio)} com ${p.nome.split(" ")[0]}. Até lá!`)}">Lembrar no WhatsApp</a>` : ""}
-          ${DONO ? `<button class="linkbtn" data-move="${v.id}" style="color:var(--ink)">Remarcar</button><button class="linkbtn" data-del="${v.id}">Apagar</button>` : ""}
+          ${DONO ? `<button class="linkbtn" data-move="${v.id}" style="color:var(--ink)">Remarcar</button><button class="linkbtn" data-hist="${v.id}" style="color:var(--ink)">Histórico</button>` : ""}
         </div>
       </div>` : `
       <div class="appt block"><div class="t">${fmtMin(v.inicio)}–${fmtMin(v.fim)} · Bloqueado</div><div class="s">${esc(v.motivo || "Sem motivo")}${v.profissional_id === null ? " · salão todo" : ""}</div>
@@ -243,8 +243,27 @@ async function renderAgenda() {
   renderPendentes();
   $("#cols").querySelectorAll("[data-st]").forEach(s => s.onchange = async () => { const { error } = await sb.from("agendamentos").update({ status: s.value }).eq("id", s.dataset.st); if (error) fail(error); else { toast("Situação atualizada."); renderAgenda(); } });
   $("#cols").querySelectorAll("[data-unb]").forEach(b => b.onclick = async () => { const { error } = await sb.from("bloqueios").delete().eq("id", b.dataset.unb); if (error) fail(error); else { toast("Horário liberado."); renderAgenda(); } });
-  $("#cols").querySelectorAll("[data-del]").forEach(b => b.onclick = () => confirmar("Apagar este agendamento?", "Ele some da agenda e do faturamento. Para manter o histórico, prefira marcar como Cancelado.", "Apagar", async () => { const { error } = await sb.from("agendamentos").delete().eq("id", b.dataset.del); if (error) fail(error); else { toast("Agendamento apagado."); renderAgenda(); } }));
+  $("#cols").querySelectorAll("[data-hist]").forEach(b => b.onclick = () => verHistorico(AG.find(x => x.id === b.dataset.hist)));
   $("#cols").querySelectorAll("[data-move]").forEach(b => b.onclick = () => remarcar(AG.find(x => x.id === b.dataset.move)));
+}
+/* Quem mudou o quê e quando. O banco grava sozinho e ninguém edita (21_historico_agendamentos.sql) */
+async function verHistorico(ag) {
+  const { data, error } = await sb.from("agendamentos_historico").select("quando,quem,antes,depois").eq("agendamento_id", ag.id).order("quando", { ascending: false });
+  if (error) return fail(error);
+  const SIT = { confirmado: "Confirmado", concluido: "Concluído", faltou: "Faltou", cancelado: "Cancelado" };
+  const campos = {
+    data: ["Dia", v => v.split("-").reverse().join("/")], inicio: ["Horário", fmtMin], duracao: ["Duração", v => v + " min"],
+    profissional_id: ["Profissional", v => (EQUIPE.find(p => p.id === v) || { nome: "Pessoa removida" }).nome], servicos: ["Serviços", v => v.map(s => s.nome).join(" + ")],
+    total: ["Valor", v => brl(v)], cliente_nome: ["Nome", v => v], cliente_tel: ["WhatsApp", fmtTel], status: ["Situação", v => SIT[v] || v], observacao: ["Observação", v => v],
+  };
+  const val = (k, v) => v === null || v === undefined || v === "" ? "vazio" : campos[k][1](v);
+  const quando = iso => new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  openModal(`<h3>Histórico de ${esc(ag.cliente_nome)}</h3>
+    ${data.length ? data.map(h => `<div style="border-top:1px solid #eee;padding:10px 0;margin-top:10px"><b>${esc(h.quem)}</b> <span class="hint">${quando(h.quando)}</span>
+      ${Object.keys(campos).filter(k => k in h.depois).map(k => `<div>${campos[k][0]}: <s>${esc(val(k, h.antes[k]))}</s> → ${esc(val(k, h.depois[k]))}</div>`).join("")}</div>`).join("") : `<p style="margin-top:8px">Nenhuma alteração registrada.</p>`}
+    <p class="hint" style="margin-top:12px">Agendado em ${quando(ag.created_at)}. Este registro não pode ser editado nem apagado.</p>
+    <div style="display:flex;justify-content:flex-end;margin-top:18px"><button class="btn btn-ghost" id="hc">Fechar</button></div>`);
+  $("#hc").onclick = closeModal;
 }
 function confirmar(titulo, texto, botao, fn) {
   openModal(`<h3>${esc(titulo)}</h3><p style="margin-top:8px">${esc(texto)}</p><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px"><button class="btn btn-ghost" id="cc">Voltar</button><button class="btn btn-brass" id="ck">${esc(botao)}</button></div>`);
@@ -857,7 +876,7 @@ async function enviarLembretesAmanha(btn) {
 }
 
 /* ===================== agente WhatsApp (simulador) ===================== */
-let agConv = null, agCanal = "simulador";
+let agConv = null, agCanal = "simulador", agAlertas = new Set();
 const agFmtHora = iso => { const d = new Date(iso); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const agWa = t => esc(t).replace(/\*([^*\n]+)\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
 function agTelAtual() { return $("#agTel").value.replace(/\D/g, ""); }
@@ -870,13 +889,20 @@ async function renderAgente() {
   await agCarregar();
 }
 async function agListar() {
-  const { data, error } = await sb.from("conversas").select("id,canal,telefone,nome,humano_ate,motivo_humano,ultima_msg").order("ultima_msg", { ascending: false }).limit(50);
+  const [{ data, error }, alerta] = await Promise.all([
+    sb.from("conversas").select("*").order("ultima_msg", { ascending: false }).limit(50),
+    sb.rpc("conversas_para_guardar"),
+  ]);
   if (error) { $("#agConvs").innerHTML = `<p class="hint">${esc(error.message)}</p>`; return; }
+  agAlertas = new Set(alerta.data || []);
+  // Guardadas e com lembrete aparecem sempre, mesmo fora das 50 mais recentes
+  const { data: extras } = await sb.from("conversas").select("*").or(["guardar_em.not.is.null", ...(agAlertas.size ? [`id.in.(${[...agAlertas].join(",")})`] : [])].join(","));
+  (extras || []).forEach(c => { if (!data.some(x => x.id === c.id)) data.push(c); });
   const agora = new Date();
   $("#agConvs").innerHTML = !data.length ? `<p class="hint">Nenhuma conversa ainda. Mande a primeira mensagem ao lado.</p>` : data.map(c => {
     const hum = c.humano_ate && new Date(c.humano_ate) > agora;
     return `<button class="agconv ${agConv && agConv.id === c.id ? "on" : ""}" data-c="${c.id}" data-canal="${c.canal}" data-tel="${esc(c.telefone)}" data-nome="${esc(c.nome || "")}">
-      <b>${esc(c.nome || c.telefone)}</b><span>${c.canal === "simulador" ? "teste" : "WhatsApp"} · ${agFmtHora(c.ultima_msg)}</span>${hum ? `<span class="tag">Com a equipe</span>` : ""}</button>`;
+      <b>${esc(c.nome || c.telefone)}</b><span>${c.canal === "simulador" ? "teste" : "WhatsApp"} · ${agFmtHora(c.ultima_msg)}</span>${hum ? `<span class="tag">Com a equipe</span>` : ""}${agAlertas.has(c.id) ? `<span class="tag lr">Guardar esta conversa?</span>` : c.guardar_em ? `<span class="tag ok">Guardada por 5 anos</span>` : ""}</button>`;
   }).join("");
   $("#agConvs").querySelectorAll("[data-c]").forEach(b => b.onclick = () => { agCanal = b.dataset.canal; $("#agTel").value = b.dataset.tel; $("#agNome").value = b.dataset.nome; renderAgente(); });
 }
@@ -889,19 +915,33 @@ async function agCarregar() {
   $("#agTelTopo").textContent = real ? $("#agTel").value + " · conversa real do WhatsApp" : $("#agTel").value;
   agConv = c || null;
   const box = $("#agMsgs");
-  if (!c) { box.innerHTML = `<div class="agvazio">Escreva como um cliente: "oi, quanto é o corte?", "tem horário amanhã à tarde?", "quero cancelar meu horário".</div>`; $("#agHumano").classList.add("hidden"); return; }
+  if (!c) { box.innerHTML = `<div class="agvazio">Escreva como um cliente: "oi, quanto é o corte?", "tem horário amanhã à tarde?", "quero cancelar meu horário".</div>`; $("#agHumano").classList.add("hidden"); $("#agGuardar").classList.add("hidden"); return; }
   const { data: ms } = await sb.from("mensagens").select("papel,texto,dados,criado").eq("conversa_id", c.id).order("criado").limit(200);
   agMsgsCache = ms || [];
   box.innerHTML = agMsgsCache.map((m, i) => agBolha(m, i)).join("");
   preencherFotos(box);
   box.querySelectorAll("[data-cor]").forEach(b => b.onclick = () => agCorrigir(+b.dataset.cor));
   box.scrollTop = box.scrollHeight;
+  agGuardar(c);
   const hum = c.humano_ate && new Date(c.humano_ate) > new Date();
   $("#agHumano").classList.toggle("hidden", !hum);
   if (hum) {
     $("#agHumano").innerHTML = `<span>${c.motivo_humano ? "O agente passou esta conversa para a equipe: " + esc(c.motivo_humano) + "." : "A equipe está respondendo esta conversa."} O agente não responde até alguém devolver (ou até ${agFmtHora(c.humano_ate)}).</span><button class="btn btn-sm" id="agDevolver">Devolver para o agente</button>`;
     $("#agDevolver").onclick = async () => { const { error } = await sb.from("conversas").update({ humano_ate: null, motivo_humano: null }).eq("id", c.id); if (error) return fail(error); toast("O agente voltou a responder."); agCarregar(); agListar(); };
   }
+}
+/* Alergia ou reclamação: o dono decide se a conversa fica 5 anos em vez de 6 meses (regras em 18_limpeza_conversas.sql) */
+function agGuardar(c) {
+  const box = $("#agGuardar"), alerta = agAlertas.has(c.id), guardada = !!c.guardar_em;
+  const mostrar = c.canal === "whatsapp" && "guardar_em" in c;
+  box.classList.toggle("hidden", !mostrar); if (!mostrar) return;
+  const dia = guardada ? new Date(c.guardar_em).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "";
+  box.innerHTML = `<span>${alerta ? "Esta conversa parece ter alergia ou reclamação. Guardar por 5 anos?" : guardada ? `Guardada por 5 anos (marcada em ${dia}).` : "Teve alergia ou reclamação? Dá para guardar esta conversa por 5 anos."}</span>
+    <span class="row" style="gap:8px;flex:none">${alerta || !guardada ? `<button class="btn btn-sm" id="agG1">Guardar</button>` : ""}${alerta && !guardada ? `<button class="btn btn-sm" id="agG0">Não precisa</button>` : ""}${guardada ? `<button class="btn btn-sm" id="agG2">Deixar de guardar</button>` : ""}</span>`;
+  const mudar = async (guardar, msg) => { const { error } = await sb.rpc("guardar_conversa", { p_id: c.id, p_guardar: guardar }); if (error) return fail(error); toast(msg); await agListar(); agCarregar(); };
+  if ($("#agG1")) $("#agG1").onclick = () => mudar(true, "Conversa guardada por 5 anos.");
+  if ($("#agG0")) $("#agG0").onclick = () => mudar(false, "Certo. Ela segue o prazo normal de 6 meses.");
+  if ($("#agG2")) $("#agG2").onclick = () => confirmar("Deixar de guardar esta conversa?", "Ela volta ao prazo de 6 meses. As mensagens e fotos mais antigas que isso são apagadas na próxima limpeza, sem volta.", "Deixar de guardar", () => mudar(false, "A conversa voltou ao prazo de 6 meses."));
 }
 let agMsgsCache = [];
 function agBolha(m, i) {
