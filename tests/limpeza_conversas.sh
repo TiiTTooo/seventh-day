@@ -12,15 +12,30 @@ PSQL=("$BIN/psql" -h "$DIR" -U postgres -q -v ON_ERROR_STOP=1)
 "${PSQL[@]}" <<'SQL'
 create role anon; create role authenticated; create role service_role;
 create schema storage;
+grant usage on schema storage to authenticated;
 create table storage.objects(bucket_id text, name text, created_at timestamptz);
-create table conversas(id uuid primary key, canal text, telefone text, ultima_msg timestamptz not null default now());
-create table mensagens(id bigserial primary key, conversa_id uuid not null references conversas(id) on delete cascade, papel text, texto text, criado timestamptz not null default now());
+create table conversas(id uuid primary key default gen_random_uuid(), canal text, telefone text, ultima_msg timestamptz not null default now());
+create table mensagens(id bigserial primary key, conversa_id uuid not null references conversas(id) on delete cascade, papel text, texto text, dados jsonb, criado timestamptz not null default now());
 create table agendamentos(id bigserial primary key, cliente_nome text, created_at timestamptz, fotos text[], data date default current_date, status text default 'concluido');
 create table avaliacoes(agendamento_id bigint primary key references agendamentos(id) on delete cascade, nota int);
+-- Imita e_dono() e e_equipe() reais: aqui quem manda é a variável de sessão teste.papel.
+create function e_dono() returns boolean language sql stable as $$ select current_setting('teste.papel', true) = 'dono' $$;
+create function e_equipe() returns boolean language sql stable as $$ select current_setting('teste.papel', true) in ('dono', 'profissional') $$;
+alter table conversas enable row level security;
+alter table mensagens enable row level security;
+alter table storage.objects enable row level security;
+grant select, update, delete on conversas, mensagens to authenticated;
+grant select on storage.objects to authenticated;
+create policy conversas_dono_ler on conversas for select to authenticated using (e_dono());
+create policy conversas_dono_editar on conversas for update to authenticated using (e_dono()) with check (e_dono());
+create policy mensagens_dono_ler on mensagens for select to authenticated using (e_dono());
+create policy referencias_equipe_ler on storage.objects for select to authenticated using (bucket_id = 'referencias' and e_equipe());
 SQL
 "${PSQL[@]}" -f supabase/18_limpeza_conversas.sql
 "${PSQL[@]}" -f tests/limpeza_conversas.sql >/dev/null
 echo "Limpeza das conversas: tudo certo."
+"${PSQL[@]}" -f tests/guardar_conversas.sql >/dev/null
+echo "Conversas guardadas: tudo certo."
 "${PSQL[@]}" -f supabase/19_limpeza_agendamentos.sql
 "${PSQL[@]}" -f tests/limpeza_agendamentos.sql >/dev/null
 echo "Limpeza dos agendamentos: tudo certo."

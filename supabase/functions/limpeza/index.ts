@@ -1,4 +1,4 @@
-// Apaga conversas do WhatsApp e fotos de referência com mais de 6 meses (regras em 18_limpeza_conversas.sql).
+// Apaga conversas do WhatsApp e fotos de referência com mais de 6 meses, menos as marcadas "guardar" (regras em 18_limpeza_conversas.sql).
 // Publicar com verify_jwt desligado: quem autoriza é o token interno do banco.
 // Sem {"executar": true}, só conta o que seria apagado.
 import { createClient } from "jsr:@supabase/supabase-js@2";

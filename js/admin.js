@@ -857,7 +857,7 @@ async function enviarLembretesAmanha(btn) {
 }
 
 /* ===================== agente WhatsApp (simulador) ===================== */
-let agConv = null, agCanal = "simulador";
+let agConv = null, agCanal = "simulador", agAlertas = new Set();
 const agFmtHora = iso => { const d = new Date(iso); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const agWa = t => esc(t).replace(/\*([^*\n]+)\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
 function agTelAtual() { return $("#agTel").value.replace(/\D/g, ""); }
@@ -870,13 +870,20 @@ async function renderAgente() {
   await agCarregar();
 }
 async function agListar() {
-  const { data, error } = await sb.from("conversas").select("id,canal,telefone,nome,humano_ate,motivo_humano,ultima_msg").order("ultima_msg", { ascending: false }).limit(50);
+  const [{ data, error }, alerta] = await Promise.all([
+    sb.from("conversas").select("*").order("ultima_msg", { ascending: false }).limit(50),
+    sb.rpc("conversas_para_guardar"),
+  ]);
   if (error) { $("#agConvs").innerHTML = `<p class="hint">${esc(error.message)}</p>`; return; }
+  agAlertas = new Set(alerta.data || []);
+  // Guardadas e com lembrete aparecem sempre, mesmo fora das 50 mais recentes
+  const { data: extras } = await sb.from("conversas").select("*").or(["guardar_em.not.is.null", ...(agAlertas.size ? [`id.in.(${[...agAlertas].join(",")})`] : [])].join(","));
+  (extras || []).forEach(c => { if (!data.some(x => x.id === c.id)) data.push(c); });
   const agora = new Date();
   $("#agConvs").innerHTML = !data.length ? `<p class="hint">Nenhuma conversa ainda. Mande a primeira mensagem ao lado.</p>` : data.map(c => {
     const hum = c.humano_ate && new Date(c.humano_ate) > agora;
     return `<button class="agconv ${agConv && agConv.id === c.id ? "on" : ""}" data-c="${c.id}" data-canal="${c.canal}" data-tel="${esc(c.telefone)}" data-nome="${esc(c.nome || "")}">
-      <b>${esc(c.nome || c.telefone)}</b><span>${c.canal === "simulador" ? "teste" : "WhatsApp"} · ${agFmtHora(c.ultima_msg)}</span>${hum ? `<span class="tag">Com a equipe</span>` : ""}</button>`;
+      <b>${esc(c.nome || c.telefone)}</b><span>${c.canal === "simulador" ? "teste" : "WhatsApp"} · ${agFmtHora(c.ultima_msg)}</span>${hum ? `<span class="tag">Com a equipe</span>` : ""}${agAlertas.has(c.id) ? `<span class="tag lr">Guardar esta conversa?</span>` : c.guardar_em ? `<span class="tag ok">Guardada por 5 anos</span>` : ""}</button>`;
   }).join("");
   $("#agConvs").querySelectorAll("[data-c]").forEach(b => b.onclick = () => { agCanal = b.dataset.canal; $("#agTel").value = b.dataset.tel; $("#agNome").value = b.dataset.nome; renderAgente(); });
 }
@@ -889,19 +896,33 @@ async function agCarregar() {
   $("#agTelTopo").textContent = real ? $("#agTel").value + " · conversa real do WhatsApp" : $("#agTel").value;
   agConv = c || null;
   const box = $("#agMsgs");
-  if (!c) { box.innerHTML = `<div class="agvazio">Escreva como um cliente: "oi, quanto é o corte?", "tem horário amanhã à tarde?", "quero cancelar meu horário".</div>`; $("#agHumano").classList.add("hidden"); return; }
+  if (!c) { box.innerHTML = `<div class="agvazio">Escreva como um cliente: "oi, quanto é o corte?", "tem horário amanhã à tarde?", "quero cancelar meu horário".</div>`; $("#agHumano").classList.add("hidden"); $("#agGuardar").classList.add("hidden"); return; }
   const { data: ms } = await sb.from("mensagens").select("papel,texto,dados,criado").eq("conversa_id", c.id).order("criado").limit(200);
   agMsgsCache = ms || [];
   box.innerHTML = agMsgsCache.map((m, i) => agBolha(m, i)).join("");
   preencherFotos(box);
   box.querySelectorAll("[data-cor]").forEach(b => b.onclick = () => agCorrigir(+b.dataset.cor));
   box.scrollTop = box.scrollHeight;
+  agGuardar(c);
   const hum = c.humano_ate && new Date(c.humano_ate) > new Date();
   $("#agHumano").classList.toggle("hidden", !hum);
   if (hum) {
     $("#agHumano").innerHTML = `<span>${c.motivo_humano ? "O agente passou esta conversa para a equipe: " + esc(c.motivo_humano) + "." : "A equipe está respondendo esta conversa."} O agente não responde até alguém devolver (ou até ${agFmtHora(c.humano_ate)}).</span><button class="btn btn-sm" id="agDevolver">Devolver para o agente</button>`;
     $("#agDevolver").onclick = async () => { const { error } = await sb.from("conversas").update({ humano_ate: null, motivo_humano: null }).eq("id", c.id); if (error) return fail(error); toast("O agente voltou a responder."); agCarregar(); agListar(); };
   }
+}
+/* Alergia ou reclamação: o dono decide se a conversa fica 5 anos em vez de 6 meses (regras em 18_limpeza_conversas.sql) */
+function agGuardar(c) {
+  const box = $("#agGuardar"), alerta = agAlertas.has(c.id), guardada = !!c.guardar_em;
+  const mostrar = c.canal === "whatsapp" && "guardar_em" in c;
+  box.classList.toggle("hidden", !mostrar); if (!mostrar) return;
+  const dia = guardada ? new Date(c.guardar_em).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "";
+  box.innerHTML = `<span>${alerta ? "Esta conversa parece ter alergia ou reclamação. Guardar por 5 anos?" : guardada ? `Guardada por 5 anos (marcada em ${dia}).` : "Teve alergia ou reclamação? Dá para guardar esta conversa por 5 anos."}</span>
+    <span class="row" style="gap:8px;flex:none">${alerta || !guardada ? `<button class="btn btn-sm" id="agG1">Guardar</button>` : ""}${alerta && !guardada ? `<button class="btn btn-sm" id="agG0">Não precisa</button>` : ""}${guardada ? `<button class="btn btn-sm" id="agG2">Deixar de guardar</button>` : ""}</span>`;
+  const mudar = async (guardar, msg) => { const { error } = await sb.rpc("guardar_conversa", { p_id: c.id, p_guardar: guardar }); if (error) return fail(error); toast(msg); await agListar(); agCarregar(); };
+  if ($("#agG1")) $("#agG1").onclick = () => mudar(true, "Conversa guardada por 5 anos.");
+  if ($("#agG0")) $("#agG0").onclick = () => mudar(false, "Certo. Ela segue o prazo normal de 6 meses.");
+  if ($("#agG2")) $("#agG2").onclick = () => confirmar("Deixar de guardar esta conversa?", "Ela volta ao prazo de 6 meses. As mensagens e fotos mais antigas que isso são apagadas na próxima limpeza, sem volta.", "Deixar de guardar", () => mudar(false, "A conversa voltou ao prazo de 6 meses."));
 }
 let agMsgsCache = [];
 function agBolha(m, i) {
