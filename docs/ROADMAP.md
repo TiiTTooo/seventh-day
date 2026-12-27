@@ -25,7 +25,7 @@ Base levantada pelo histórico da `main` em 15/12/2026.
 ### Em construção
 | Item | Prova | Origem | Falta |
 | --- | --- | --- | --- |
-| — | — | — | — |
+| Limpeza automática das conversas do WhatsApp e fotos de referência com mais de 6 meses | `supabase/18_limpeza_conversas.sql` e função `limpeza`, não aplicadas; `tests/limpeza_conversas.sh` passou em Postgres descartável | Tito 27/12 (até 6 meses ou 1 ano; adotado 6 meses) | ok do dono do salão; aplicar o SQL 18, publicar a função e só então rodar `18b_ligar_limpeza.sql`. O prazo dos agendamentos ainda não foi decidido |
 
 ### Planejado (sugestão — Tito confirmar antes de construir)
 | Item | Origem | Motivo |
