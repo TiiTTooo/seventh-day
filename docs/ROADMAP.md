@@ -23,6 +23,7 @@ Base levantada pelo histórico da `main` em 15/12/2026.
 | Login por usuário sem expor o e-mail da equipe (função `entrar` no servidor) | PR #1 (SHA e393322) | Tito 14/12 (auditoria) | ninguém da equipe tem usuário cadastrado ainda, então o login por usuário nunca foi testado de ponta a ponta |
 | Agendamento não pode mais ser apagado à mão, só cancelado (botão removido e exclusão bloqueada no banco) | `supabase/20_sem_apagar_agendamento.sql` (aplicado e conferido no banco em 27/12), PR #4; `tests/limpeza_conversas.sh` passou em Postgres descartável | Tito 27/12 | — |
 | Histórico de alterações dos agendamentos (antes, depois, quem e quando), visível só para o dono e sem edição | `supabase/21_historico_agendamentos.sql` (aplicado e conferido no banco em 27/12), PR #4; `tests/limpeza_conversas.sh` passou em Postgres descartável; tela testada no navegador com banco simulado | Tito 27/12 | o dono precisa ter login próprio, senão tudo aparece no nome do Master |
+| Faixa de fotos do topo anda sozinha mesmo com "Reduzir movimento" ligado no aparelho, mais devagar e com botão de pausar | PR #5; testada no Chromium em computador e celular, com e sem "Reduzir movimento" | Tito 01/01/2027 | — |
 
 ### Em construção
 | Item | Prova | Origem | Falta |

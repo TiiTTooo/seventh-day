@@ -44,16 +44,23 @@ button{font:inherit;cursor:pointer}
 @keyframes fadeIn{from{opacity:0}}
 @keyframes pop{from{opacity:0;transform:scale(.96) translateY(8px)}}
 /* marquee de trabalhos */
-.marquee{background:var(--ink);overflow:hidden;border-top:3px solid var(--brass);padding:10px 0}
+.marquee{position:relative;background:var(--ink);overflow:hidden;border-top:3px solid var(--brass);padding:10px 0}
 .marquee .track{display:flex;gap:10px;width:max-content}
-.m .marquee .track{animation:slideX 60s linear infinite}
+/* só anima depois que as fotos entram, para o deslocamento ser medido com a faixa cheia */
+.marquee .track:not(:empty){animation:slideX 60s linear infinite}
 /* pausa no mouse só onde existe mouse: no celular o toque deixava a faixa parada */
-@media (hover:hover){.marquee:hover .track{animation-play-state:paused}}
-/* sem animação ("Reduzir movimento" ligado): a faixa vira rolagem com o dedo */
-html:not(.m) .marquee{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
-html:not(.m) .marquee::-webkit-scrollbar{display:none}
+@media (hover:hover){.marquee:hover .track:not(:empty){animation-play-state:paused!important}}
+.marquee.parada .track:not(:empty){animation-play-state:paused!important}
+.marquee-pausa{display:none}
+/* "Reduzir movimento" ligado (Windows com efeitos de animação desligados, iPhone): a faixa
+   continua andando, mais devagar e com botão de pausar (pedido do Tito, 01/01/2027) */
+@media (prefers-reduced-motion:reduce){
+ .marquee .track:not(:empty){animation:slideX 100s linear infinite!important}
+ .marquee .track:not(:empty)+.marquee-pausa{display:grid;place-items:center;position:absolute;right:12px;bottom:18px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(10,27,30,.8);color:#fff}
+}
 .marquee img{height:150px;width:150px;object-fit:cover;border-radius:4px;display:block}
-@keyframes slideX{to{transform:translateX(-50%)}}
+/* metade da faixa + metade do espaço de 10px entre fotos, para emendar sem pulo */
+@keyframes slideX{to{transform:translateX(calc(-50% - 5px))}}
 /* revelação ao rolar */
 .m [data-rv]{opacity:0;transform:translateY(28px);transition:opacity .8s cubic-bezier(.16,1,.3,1),transform .8s cubic-bezier(.16,1,.3,1)}
 .m [data-rv].in{opacity:1;transform:none}
