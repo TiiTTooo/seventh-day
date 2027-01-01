@@ -309,6 +309,15 @@ $("#modal").addEventListener("click", e => { if (e.target.id === "modal") closeM
 /* ===================== movimento ===================== */
 const MOTION = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 if (MOTION) document.documentElement.classList.add("m");
+/* botão de pausar a faixa de fotos (o CSS só mostra com "Reduzir movimento" ligado) */
+const ICO_PAUSA = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
+const ICO_ANDAR = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+$("#marqueePausa").innerHTML = ICO_PAUSA;
+$("#marqueePausa").onclick = e => {
+  const b = e.currentTarget, parada = b.parentNode.classList.toggle("parada");
+  b.innerHTML = parada ? ICO_ANDAR : ICO_PAUSA;
+  b.setAttribute("aria-label", parada ? "Continuar fotos" : "Pausar fotos");
+};
 let io;
 function setupReveal() {
   if (!MOTION || !("IntersectionObserver" in window)) return;
